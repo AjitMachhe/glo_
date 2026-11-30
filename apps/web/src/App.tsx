@@ -20,6 +20,9 @@ import { TablesQrPage } from './pages/admin/TablesQrPage';
 import { RestaurantProfilePage } from './pages/admin/RestaurantProfilePage';
 import { RestaurantSettingsPage } from './pages/admin/RestaurantSettingsPage';
 import { StaffManagerPage } from './pages/admin/StaffManagerPage';
+import { SalesReportsPage } from './pages/admin/SalesReportsPage';
+
+
 
 export function App() {
   return (
@@ -32,6 +35,7 @@ export function App() {
           <Route path="/register-restaurant" element={<RegisterRestaurantPage />} />
           <Route path="/r/:slug" element={<RestaurantStorefrontPage />} />
           <Route path="/track/:token" element={<OrderTrackingPage />} />
+          <Route path="reports" element={<SalesReportsPage />} />
 
           {/* Super Admin Routes */}
           <Route
