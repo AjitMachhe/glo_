@@ -462,3 +462,15 @@ export interface Order {
   rider_id?: string | null;
   is_reviewed?: boolean;
 }
+
+export interface Restaurant {
+  // ...keep all your existing fields...
+  is_pure_veg?: boolean;
+  is_marketplace_listed?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  avg_rating?: number;
+  rating_count?: number;
+  featured_until?: string | null;
+  featured_priority?: number;
+}

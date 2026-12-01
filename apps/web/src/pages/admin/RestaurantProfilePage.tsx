@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Upload, Save } from 'lucide-react';
+import { Upload, Save, MapPin, Leaf, Globe } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '@/contexts/TenantContext';
 import { slugify } from '@menuorbit/shared';
-import { OperatingHoursEditor } from '../../components/admin/OperatingHoursEditor';
 
 export function RestaurantProfilePage() {
   const { restaurant, refreshTenant } = useTenant();
+
   const [form, setForm] = useState({
     name: restaurant?.name || '',
     slug: restaurant?.slug || '',
@@ -20,11 +20,45 @@ export function RestaurantProfilePage() {
     state: restaurant?.state || '',
     pincode: restaurant?.pincode || '',
   });
+
+  const [isPureVeg, setIsPureVeg] = useState(Boolean(restaurant?.is_pure_veg));
+  const [isMarketplaceListed, setIsMarketplaceListed] = useState(
+    restaurant?.is_marketplace_listed ?? true
+  );
+  const [latitude, setLatitude] = useState<string>(
+    restaurant?.latitude != null ? String(restaurant.latitude) : ''
+  );
+  const [longitude, setLongitude] = useState<string>(
+    restaurant?.longitude != null ? String(restaurant.longitude) : ''
+  );
+  const [locatingGps, setLocatingGps] = useState(false);
+
   const [uploading, setUploading] = useState<'logo' | 'cover' | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   if (!restaurant) return null;
+
+  const handleDetectGps = () => {
+    if (!navigator.geolocation) {
+      setMessage({ type: 'err', text: 'Geolocation is not supported by your browser.' });
+      return;
+    }
+    setLocatingGps(true);
+    setMessage(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude.toFixed(6));
+        setLongitude(pos.coords.longitude.toFixed(6));
+        setLocatingGps(false);
+      },
+      (err) => {
+        setLocatingGps(false);
+        setMessage({ type: 'err', text: `GPS error: ${err.message}` });
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
 
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -87,7 +121,11 @@ export function RestaurantProfilePage() {
         address: form.address,
         city: form.city,
         state: form.state,
-        pincode: form.pincode,
+        pincode: form.pincode.trim() || null,
+        is_pure_veg: isPureVeg,
+        is_marketplace_listed: isMarketplaceListed,
+        latitude: latitude.trim() ? Number(latitude) : null,
+        longitude: longitude.trim() ? Number(longitude) : null,
       })
       .eq('id', restaurant.id);
 
@@ -105,7 +143,7 @@ export function RestaurantProfilePage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Restaurant Profile & Branding</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Customize how your restaurant appears on your public ordering page and QR menus.
+          Customize how your restaurant appears on your public ordering page, QR menus, and directory.
         </p>
       </div>
 
@@ -292,8 +330,91 @@ export function RestaurantProfilePage() {
             <input
               value={form.pincode}
               onChange={(e) => setForm({ ...form, pincode: e.target.value })}
+              placeholder="416112"
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
+          </div>
+        </div>
+
+        {/* Dietary & Public Directory Toggles */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+          <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50">
+            <input
+              type="checkbox"
+              checked={isPureVeg}
+              onChange={(e) => setIsPureVeg(e.target.checked)}
+              className="rounded text-emerald-600 h-4 w-4"
+            />
+            <div className="flex items-start gap-2">
+              <Leaf className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-xs font-bold text-slate-900">100% Pure Veg Kitchen</p>
+                <p className="text-[11px] text-slate-500">
+                  Displays Pure Veg badge & matches Pure Veg filter
+                </p>
+              </div>
+            </div>
+          </label>
+
+          <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50">
+            <input
+              type="checkbox"
+              checked={isMarketplaceListed}
+              onChange={(e) => setIsMarketplaceListed(e.target.checked)}
+              className="rounded text-orange-600 h-4 w-4"
+            />
+            <div className="flex items-start gap-2">
+              <Globe className="h-4 w-4 text-orange-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-xs font-bold text-slate-900">Public Directory Listing</p>
+                <p className="text-[11px] text-slate-500">
+                  Show restaurant in Dronam public discovery
+                </p>
+              </div>
+            </div>
+          </label>
+        </div>
+
+        {/* GPS Coordinates Capture */}
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <MapPin className="h-4 w-4 text-orange-600" />
+              <p className="text-xs font-bold text-slate-800">
+                Store GPS Coordinates (for Distance Sorting)
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDetectGps}
+              disabled={locatingGps}
+              className="px-3 py-1.5 rounded-lg bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 disabled:opacity-50"
+            >
+              {locatingGps ? 'Detecting GPS...' : 'Use Current GPS Location'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Latitude</label>
+              <input
+                type="text"
+                placeholder="16.705000"
+                value={latitude}
+                onChange={(e) => setLatitude(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Longitude</label>
+              <input
+                type="text"
+                placeholder="74.243300"
+                value={longitude}
+                onChange={(e) => setLongitude(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+              />
+            </div>
           </div>
         </div>
 
