@@ -17,12 +17,10 @@ import { AdminLayout } from './components/layout/AdminLayout';
 import { LiveOrdersPage } from './pages/admin/LiveOrdersPage';
 import { MenuBuilderPage } from './pages/admin/MenuBuilderPage';
 import { TablesQrPage } from './pages/admin/TablesQrPage';
+import { SalesReportsPage } from './pages/admin/SalesReportsPage';
 import { RestaurantProfilePage } from './pages/admin/RestaurantProfilePage';
 import { RestaurantSettingsPage } from './pages/admin/RestaurantSettingsPage';
 import { StaffManagerPage } from './pages/admin/StaffManagerPage';
-import { SalesReportsPage } from './pages/admin/SalesReportsPage';
-
-
 
 export function App() {
   return (
@@ -35,7 +33,6 @@ export function App() {
           <Route path="/register-restaurant" element={<RegisterRestaurantPage />} />
           <Route path="/r/:slug" element={<RestaurantStorefrontPage />} />
           <Route path="/track/:token" element={<OrderTrackingPage />} />
-          <Route path="reports" element={<SalesReportsPage />} />
 
           {/* Super Admin Routes */}
           <Route
@@ -67,15 +64,7 @@ export function App() {
             <Route index element={<LiveOrdersPage />} />
             <Route path="menu" element={<MenuBuilderPage />} />
             <Route path="tables-qr" element={<TablesQrPage />} />
-            <Route
-              path="reports"
-              element={
-                <div className="bg-white p-8 rounded-xl border border-slate-200 text-center">
-                  <h2 className="text-lg font-bold text-slate-900">Sales & Reports</h2>
-                  <p className="text-sm text-slate-500 mt-1">Coming in Phase 10!</p>
-                </div>
-              }
-            />
+            <Route path="reports" element={<SalesReportsPage />} />
             <Route path="profile" element={<RestaurantProfilePage />} />
             <Route path="settings" element={<RestaurantSettingsPage />} />
             <Route path="staff" element={<StaffManagerPage />} />
