@@ -4,6 +4,10 @@ import { CheckCircle2, Clock, Phone, MessageCircle, RefreshCw } from 'lucide-rea
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '@menuorbit/shared';
 
+
+import { CallParticipantRole, isOrderCallAllowed } from '@menuorbit/shared';
+
+
 interface TrackedOrder {
   id: string;
   order_number: string;
@@ -101,6 +105,12 @@ export function OrderTrackingPage() {
     );
     return `https://wa.me/${phone}?text=${text}`;
   };
+
+    const [riderInfo, setRiderInfo] = useState<{ full_name: string; phone: string; vehicle_number: string | null } | null>(null);
+  const [activeCall, setActiveCall] = useState<{
+    targetRole: CallParticipantRole;
+    targetName: string;
+  } | null>(null);
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:py-10">

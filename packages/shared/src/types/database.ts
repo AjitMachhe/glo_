@@ -392,3 +392,73 @@ export interface DayOperatingHours {
 }
 
 export type WeeklyOperatingHours = Record<DayOfWeek, DayOperatingHours>;
+
+export interface DeliveryRider {
+  id: string;
+  restaurant_id: string;
+  user_id: string | null;
+  full_name: string;
+  phone: string;
+  vehicle_number: string | null;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface CustomerProfile {
+  id: string;
+  full_name: string | null;
+  phone: string | null;
+  email: string | null;
+  city: string | null;
+  pincode: string | null;
+  saved_addresses: { label: string; address: string; pincode?: string }[];
+  dietary_preference: 'all' | 'veg' | 'non_veg';
+  favorite_cuisines: string[];
+  marketing_opt_in: boolean;
+  total_orders: number;
+  total_spent: number;
+  last_order_at: string | null;
+}
+
+export interface RestaurantReview {
+  id: string;
+  restaurant_id: string;
+  order_id: string;
+  customer_user_id: string;
+  customer_name: string | null;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+}
+
+export type CallParticipantRole = 'customer' | 'restaurant' | 'rider';
+
+export const ACTIVE_CALL_ORDER_STATUSES = [
+  'accepted',
+  'preparing',
+  'ready',
+  'out_for_delivery',
+] as const;
+
+export function isOrderCallAllowed(status?: string | null): boolean {
+  if (!status) return false;
+  return (ACTIVE_CALL_ORDER_STATUSES as readonly string[]).includes(status);
+}
+
+export interface DeliveryRider {
+  id: string;
+  restaurant_id: string;
+  user_id: string | null;
+  full_name: string;
+  phone: string;
+  vehicle_number: string | null;
+  access_pin?: string;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface Order {
+  // ...keep all existing fields...
+  rider_id?: string | null;
+  is_reviewed?: boolean;
+}

@@ -5,6 +5,7 @@ import { TenantProvider } from './contexts/TenantContext';
 import { ProtectedRoute } from './routes/ProtectedRoute';
 import { LoginPage } from './pages/public/LoginPage';
 import { RegisterRestaurantPage } from './pages/public/RegisterRestaurantPage';
+import { RiderDashboardPage } from './pages/public/RiderDashboardPage';
 import { RestaurantStorefrontPage } from './pages/storefront/RestaurantStorefrontPage';
 import { OrderTrackingPage } from './pages/storefront/OrderTrackingPage';
 import { SuperAdminLayout } from './components/layout/SuperAdminLayout';
@@ -31,6 +32,7 @@ export function App() {
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register-restaurant" element={<RegisterRestaurantPage />} />
+          <Route path="/rider" element={<RiderDashboardPage />} />
           <Route path="/r/:slug" element={<RestaurantStorefrontPage />} />
           <Route path="/track/:token" element={<OrderTrackingPage />} />
 

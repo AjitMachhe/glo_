@@ -17,8 +17,16 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '../../contexts/TenantContext';
-import { Order, OrderStatus, formatCurrency } from '@menuorbit/shared';
+import {
+  Order,
+  OrderStatus,
+  formatCurrency,
+  DeliveryRider,
+  CallParticipantRole,
+  isOrderCallAllowed,
+} from '@menuorbit/shared';
 import { OrderPrintModal } from '../../components/admin/OrderPrintModal';
+import { InAppOrderCallModal } from '../../components/shared/InAppOrderCallModal';
 
 type TabFilter = 'active' | 'new' | 'preparing' | 'ready' | 'history';
 
@@ -38,7 +46,9 @@ export function LiveOrdersPage() {
 
   // Reject Reason Modal
   const [rejectingOrder, setRejectingOrder] = useState<Order | null>(null);
-  const [rejectReason, setRejectReason] = useState('Kitchen is at full capacity right now');
+  const [rejectReason, setRejectReason] = useState(
+    'Kitchen is at full capacity right now'
+  );
 
   // Print Modal
   const [printingState, setPrintingState] = useState<{
@@ -46,10 +56,26 @@ export function LiveOrdersPage() {
     mode: 'kot' | 'receipt';
   } | null>(null);
 
+  // Riders
+  const [riders, setRiders] = useState<DeliveryRider[]>([]);
+
+  // Active In-App Voice Call State
+  const [activeCall, setActiveCall] = useState<{
+    orderId: string;
+    orderNumber: string;
+    orderStatus: string;
+    targetRole: CallParticipantRole;
+    targetName: string;
+  } | null>(null);
+
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
   const playChime = () => {
     try {
       const AudioContextClass =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
       if (!audioCtxRef.current) {
         audioCtxRef.current = new AudioContextClass();
       }
@@ -75,7 +101,6 @@ export function LiveOrdersPage() {
       // Browser autoplay restriction until user interacts with page
     }
   };
-const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fetchOrders = async () => {
     if (!restaurant) return;
@@ -97,11 +122,24 @@ const [fetchError, setFetchError] = useState<string | null>(null);
     setLoading(false);
   };
 
+  // Fetch active riders
+  useEffect(() => {
+    if (!restaurant) return;
+    supabase
+      .from('delivery_riders')
+      .select('*')
+      .eq('restaurant_id', restaurant.id)
+      .eq('is_active', true)
+      .then(({ data }) => {
+        if (data) setRiders(data as DeliveryRider[]);
+      });
+  }, [restaurant?.id]);
+
+  // Initial fetch + realtime subscription
   useEffect(() => {
     if (!restaurant) return;
     fetchOrders();
 
-    // Subscribe to live INSERT/UPDATE events for this restaurant
     const channel = supabase
       .channel(`restaurant-orders-${restaurant.id}`)
       .on(
@@ -147,6 +185,12 @@ const [fetchError, setFetchError] = useState<string | null>(null);
       .from('orders')
       .update({ status, ...extra })
       .eq('id', orderId);
+    if (
+      ['completed', 'rejected', 'cancelled'].includes(status) &&
+      activeCall?.orderId === orderId
+    ) {
+      setActiveCall(null);
+    }
     fetchOrders();
   };
 
@@ -155,7 +199,9 @@ const [fetchError, setFetchError] = useState<string | null>(null);
     if (!acceptingOrder) return;
 
     const readyAt = new Date(Date.now() + prepMins * 60 * 1000).toISOString();
-    await updateOrderStatus(acceptingOrder.id, 'accepted', { estimated_ready_at: readyAt });
+    await updateOrderStatus(acceptingOrder.id, 'accepted', {
+      estimated_ready_at: readyAt,
+    });
     setAcceptingOrder(null);
   };
 
@@ -170,7 +216,10 @@ const [fetchError, setFetchError] = useState<string | null>(null);
   };
 
   const markPaymentPaid = async (paymentId: string) => {
-    await supabase.from('payments').update({ status: 'paid' }).eq('id', paymentId);
+    await supabase
+      .from('payments')
+      .update({ status: 'paid' })
+      .eq('id', paymentId);
     fetchOrders();
   };
 
@@ -186,9 +235,12 @@ const [fetchError, setFetchError] = useState<string | null>(null);
 
   const filteredOrders = orders.filter((o) => {
     if (activeTab === 'new') return o.status === 'new';
-    if (activeTab === 'preparing') return ['accepted', 'preparing'].includes(o.status);
-    if (activeTab === 'ready') return ['ready', 'out_for_delivery'].includes(o.status);
-    if (activeTab === 'history') return ['completed', 'rejected', 'cancelled'].includes(o.status);
+    if (activeTab === 'preparing')
+      return ['accepted', 'preparing'].includes(o.status);
+    if (activeTab === 'ready')
+      return ['ready', 'out_for_delivery'].includes(o.status);
+    if (activeTab === 'history')
+      return ['completed', 'rejected', 'cancelled'].includes(o.status);
     return !['completed', 'rejected', 'cancelled'].includes(o.status);
   });
 
@@ -196,23 +248,30 @@ const [fetchError, setFetchError] = useState<string | null>(null);
     {
       key: 'active',
       label: 'All Active',
-      count: orders.filter((o) => !['completed', 'rejected', 'cancelled'].includes(o.status)).length,
+      count: orders.filter(
+        (o) => !['completed', 'rejected', 'cancelled'].includes(o.status)
+      ).length,
     },
     { key: 'new', label: 'New Incoming', count: newOrdersCount },
     {
       key: 'preparing',
       label: 'In Kitchen',
-      count: orders.filter((o) => ['accepted', 'preparing'].includes(o.status)).length,
+      count: orders.filter((o) => ['accepted', 'preparing'].includes(o.status))
+        .length,
     },
     {
       key: 'ready',
       label: 'Ready / Out',
-      count: orders.filter((o) => ['ready', 'out_for_delivery'].includes(o.status)).length,
+      count: orders.filter((o) =>
+        ['ready', 'out_for_delivery'].includes(o.status)
+      ).length,
     },
     {
       key: 'history',
       label: 'Completed / Past',
-      count: orders.filter((o) => ['completed', 'rejected', 'cancelled'].includes(o.status)).length,
+      count: orders.filter((o) =>
+        ['completed', 'rejected', 'cancelled'].includes(o.status)
+      ).length,
     },
   ];
 
@@ -231,7 +290,8 @@ const [fetchError, setFetchError] = useState<string | null>(null);
             )}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Orders update in real time. Accept incoming orders to notify customers immediately.
+            Orders update in real time. Accept incoming orders to notify customers
+            immediately.
           </p>
         </div>
 
@@ -252,7 +312,11 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                 : 'bg-slate-200 text-slate-600'
             }`}
           >
-            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            {soundEnabled ? (
+              <Volume2 className="h-4 w-4" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
             {soundEnabled ? 'Sound Alerts ON' : 'Muted'}
           </button>
         </div>
@@ -284,15 +348,27 @@ const [fetchError, setFetchError] = useState<string | null>(null);
         ))}
       </div>
 
+      {/* Fetch error banner */}
+      {fetchError && (
+        <div className="p-3 rounded-lg bg-rose-50 text-rose-700 text-xs font-medium border border-rose-200">
+          Failed to load orders: {fetchError}
+        </div>
+      )}
+
       {/* Orders Grid */}
       {loading ? (
-        <div className="py-12 text-center text-sm text-slate-400">Loading live orders...</div>
+        <div className="py-12 text-center text-sm text-slate-400">
+          Loading live orders...
+        </div>
       ) : filteredOrders.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
           <BellRing className="h-8 w-8 text-slate-300 mx-auto" />
-          <h3 className="text-base font-bold text-slate-800">No orders in this queue</h3>
+          <h3 className="text-base font-bold text-slate-800">
+            No orders in this queue
+          </h3>
           <p className="text-xs text-slate-500">
-            New customer orders from your storefront or table QR codes will appear here instantly.
+            New customer orders from your storefront or table QR codes will appear
+            here instantly.
           </p>
         </div>
       ) : (
@@ -305,7 +381,9 @@ const [fetchError, setFetchError] = useState<string | null>(null);
               <div
                 key={order.id}
                 className={`bg-white rounded-2xl border-2 p-5 flex flex-col justify-between space-y-4 shadow-2xs ${
-                  isNew ? 'border-orange-500 ring-4 ring-orange-500/10' : 'border-slate-200'
+                  isNew
+                    ? 'border-orange-500 ring-4 ring-orange-500/10'
+                    : 'border-slate-200'
                 }`}
               >
                 {/* Card Header */}
@@ -360,7 +438,9 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                   {/* Customer & Address Info */}
                   <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800">{order.customer_name}</span>
+                      <span className="font-bold text-slate-800">
+                        {order.customer_name}
+                      </span>
                       <a
                         href={`tel:${order.customer_phone}`}
                         className="inline-flex items-center gap-1 text-slate-600 hover:text-orange-600 font-medium"
@@ -369,32 +449,43 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                         {order.customer_phone}
                       </a>
                     </div>
-                    {order.order_type === 'delivery' && order.delivery_address?.address_line && (
-                      <p className="text-slate-600 flex items-start gap-1">
-                        <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
-                        <span>
-                          {order.delivery_address.address_line}
-                          {order.delivery_address.landmark
-                            ? ` (${order.delivery_address.landmark})`
-                            : ''}
-                        </span>
-                      </p>
-                    )}
+                    {order.order_type === 'delivery' &&
+                      order.delivery_address?.address_line && (
+                        <p className="text-slate-600 flex items-start gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
+                          <span>
+                            {order.delivery_address.address_line}
+                            {order.delivery_address.landmark
+                              ? ` (${order.delivery_address.landmark})`
+                              : ''}
+                          </span>
+                        </p>
+                      )}
                   </div>
 
                   {/* Ordered Items */}
                   <div className="divide-y divide-slate-100 border-y border-slate-100 py-1">
                     {(order.order_items || []).map((item) => (
-                      <div key={item.id} className="py-2 flex justify-between gap-2 text-sm">
+                      <div
+                        key={item.id}
+                        className="py-2 flex justify-between gap-2 text-sm"
+                      >
                         <div>
                           <p className="font-semibold text-slate-900">
-                            <span className="text-orange-600 font-extrabold">{item.quantity}×</span>{' '}
+                            <span className="text-orange-600 font-extrabold">
+                              {item.quantity}×
+                            </span>{' '}
                             {item.item_name_snapshot}
-                            {item.variant_name_snapshot ? ` (${item.variant_name_snapshot})` : ''}
+                            {item.variant_name_snapshot
+                              ? ` (${item.variant_name_snapshot})`
+                              : ''}
                           </p>
                           {(item.order_item_addons || []).length > 0 && (
                             <p className="text-xs text-slate-500">
-                              + {item.order_item_addons!.map((a) => a.addon_name_snapshot).join(', ')}
+                              +{' '}
+                              {item.order_item_addons!
+                                .map((a) => a.addon_name_snapshot)
+                                .join(', ')}
                             </p>
                           )}
                           {item.notes && (
@@ -426,26 +517,102 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                         <button
                           type="button"
                           onClick={() =>
-                            payment.status === 'pending' && markPaymentPaid(payment.id)
+                            payment.status === 'pending' &&
+                            markPaymentPaid(payment.id)
                           }
                           className={`text-xs font-bold px-2 py-0.5 rounded ${
                             payment.status === 'paid'
                               ? 'bg-emerald-50 text-emerald-700'
                               : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
                           }`}
-                          title={payment.status === 'pending' ? 'Click to mark Paid' : 'Paid'}
+                          title={
+                            payment.status === 'pending'
+                              ? 'Click to mark Paid'
+                              : 'Paid'
+                          }
                         >
                           {payment.status === 'paid' ? 'PAID' : 'MARK PAID'}
                         </button>
                       )}
                     </div>
                     <div className="text-right">
-                      <span className="text-xs text-slate-500 mr-1.5">Total:</span>
+                      <span className="text-xs text-slate-500 mr-1.5">
+                        Total:
+                      </span>
                       <span className="text-base font-extrabold text-slate-900">
                         {formatCurrency(order.total_amount)}
                       </span>
                     </div>
                   </div>
+
+                  {/* Assign Delivery Rider (for Delivery orders) */}
+                  {order.order_type === 'delivery' &&
+                    isOrderCallAllowed(order.status) && (
+                      <div className="pt-2">
+                        <select
+                          value={order.rider_id || ''}
+                          onChange={async (e) => {
+                            const riderId = e.target.value || null;
+                            await supabase
+                              .from('orders')
+                              .update({ rider_id: riderId })
+                              .eq('id', order.id);
+                            fetchOrders();
+                          }}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium bg-slate-50 text-slate-800"
+                        >
+                          <option value="">-- Assign Delivery Rider --</option>
+                          {riders.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.full_name} ({r.phone})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                  {/* Ephemeral In-App Call Buttons (auto-hide when completed/rejected) */}
+                  {isOrderCallAllowed(order.status) && (
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveCall({
+                            orderId: order.id,
+                            orderNumber: order.order_number,
+                            orderStatus: order.status,
+                            targetRole: 'customer',
+                            targetName: order.customer_name,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-orange-50 text-orange-700 border border-orange-200 text-xs font-bold hover:bg-orange-100"
+                      >
+                        <Phone className="h-3.5 w-3.5" /> Call Customer
+                      </button>
+
+                      {order.rider_id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const assigned = riders.find(
+                              (r) => r.id === order.rider_id
+                            );
+                            setActiveCall({
+                              orderId: order.id,
+                              orderNumber: order.order_number,
+                              orderStatus: order.status,
+                              targetRole: 'rider',
+                              targetName:
+                                assigned?.full_name || 'Delivery Partner',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100"
+                        >
+                          <Phone className="h-3.5 w-3.5" /> Call Rider
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Action Footer */}
@@ -454,7 +621,9 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setPrintingState({ order, mode: 'kot' })}
+                      onClick={() =>
+                        setPrintingState({ order, mode: 'kot' })
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50"
                       title="Print Kitchen Ticket"
                     >
@@ -463,7 +632,9 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPrintingState({ order, mode: 'receipt' })}
+                      onClick={() =>
+                        setPrintingState({ order, mode: 'receipt' })
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50"
                       title="Print Customer Bill"
                     >
@@ -510,7 +681,9 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                     {order.status === 'accepted' && (
                       <button
                         type="button"
-                        onClick={() => updateOrderStatus(order.id, 'preparing')}
+                        onClick={() =>
+                          updateOrderStatus(order.id, 'preparing')
+                        }
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-700"
                       >
                         <ChefHat className="h-3.5 w-3.5" />
@@ -529,22 +702,28 @@ const [fetchError, setFetchError] = useState<string | null>(null);
                       </button>
                     )}
 
-                    {order.status === 'ready' && order.order_type === 'delivery' && (
-                      <button
-                        type="button"
-                        onClick={() => updateOrderStatus(order.id, 'out_for_delivery')}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
-                      >
-                        <Truck className="h-3.5 w-3.5" />
-                        Out for Delivery
-                      </button>
-                    )}
+                    {order.status === 'ready' &&
+                      order.order_type === 'delivery' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateOrderStatus(order.id, 'out_for_delivery')
+                          }
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700"
+                        >
+                          <Truck className="h-3.5 w-3.5" />
+                          Out for Delivery
+                        </button>
+                      )}
 
-                    {((order.status === 'ready' && order.order_type !== 'delivery') ||
+                    {((order.status === 'ready' &&
+                      order.order_type !== 'delivery') ||
                       order.status === 'out_for_delivery') && (
                       <button
                         type="button"
-                        onClick={() => updateOrderStatus(order.id, 'completed')}
+                        onClick={() =>
+                          updateOrderStatus(order.id, 'completed')
+                        }
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
@@ -570,7 +749,8 @@ const [fetchError, setFetchError] = useState<string | null>(null);
               Accept {acceptingOrder.order_number}
             </h3>
             <p className="text-xs text-slate-500">
-              Select estimated preparation time to show on the customer&apos;s live tracker:
+              Select estimated preparation time to show on the customer&apos;s
+              live tracker:
             </p>
 
             <div className="grid grid-cols-4 gap-2">
@@ -671,9 +851,19 @@ const [fetchError, setFetchError] = useState<string | null>(null);
           onClose={() => setPrintingState(null)}
         />
       )}
+
+      {/* Ephemeral In-App Voice Call Modal */}
+      {activeCall && (
+        <InAppOrderCallModal
+          orderId={activeCall.orderId}
+          orderNumber={activeCall.orderNumber}
+          orderStatus={activeCall.orderStatus}
+          myRole="restaurant"
+          targetRole={activeCall.targetRole}
+          targetName={activeCall.targetName}
+          onClose={() => setActiveCall(null)}
+        />
+      )}
     </div>
   );
-
-  
 }
-

@@ -3,6 +3,7 @@ import { UserPlus, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '../../contexts/TenantContext';
 import { RestaurantMember, StaffRole } from '@menuorbit/shared';
+import { DeliveryRidersSection } from '../../components/admin/DeliveryRidersSection';
 
 export function StaffManagerPage() {
   const { restaurant, membership } = useTenant();
@@ -170,6 +171,9 @@ export function StaffManagerPage() {
           </tbody>
         </table>
       </div>
+      <DeliveryRidersSection />
+   
     </div>
+    
   );
 }

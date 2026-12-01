@@ -11,6 +11,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '../../contexts/TenantContext';
 
+
 export function OperatingHoursEditor() {
   const { restaurant, settings, refreshTenant } = useTenant();
   const [hours, setHours] = useState<WeeklyOperatingHours>(DEFAULT_WEEKLY_HOURS);
