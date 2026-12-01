@@ -352,3 +352,19 @@ export interface Coupon {
   is_active: boolean;
   created_at?: string;
 }
+
+export interface Coupon {
+  id: string;
+  restaurant_id: string;
+  code: string;
+  discount_type: 'percentage' | 'flat';
+  discount_value: number;
+  min_order_value: number;
+  max_discount: number | null;
+  valid_from: string;
+  valid_until: string | null;
+  usage_limit: number | null;
+  used_count: number;
+  is_active: boolean;
+  created_at?: string;
+}

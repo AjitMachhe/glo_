@@ -6,7 +6,10 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm --workspace=apps/web run dev",
-    "build": "npm --workspace=apps/web run build"
+    "dev": "vite",
+    "build": "node ../../node_modules/vite/bin/vite.js build",
+    "lint": "oxlint",
+    "preview": "vite preview"
+
   }
 }
