@@ -368,3 +368,27 @@ export interface Coupon {
   is_active: boolean;
   created_at?: string;
 }
+
+export type DayOfWeek =
+  | 'monday'
+  | 'tuesday'
+  | 'wednesday'
+  | 'thursday'
+  | 'friday'
+  | 'saturday'
+  | 'sunday';
+
+export interface DayOperatingHours {
+  is_closed: boolean;
+  morning_enabled: boolean;
+  morning_open: string;  // "11:00"
+  morning_close: string; // "15:00"
+  evening_enabled: boolean;
+  evening_open: string;  // "19:00"
+  evening_close: string; // "23:00"
+  // Legacy single-slot fallback fields
+  open?: string;
+  close?: string;
+}
+
+export type WeeklyOperatingHours = Record<DayOfWeek, DayOperatingHours>;
