@@ -3,6 +3,7 @@ import { Save } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '../../contexts/TenantContext';
 import { RestaurantHour, RestaurantSettings } from '@menuorbit/shared';
+import { OperatingHoursEditor } from '../../components/admin/OperatingHoursEditor';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -278,7 +279,7 @@ export function RestaurantSettingsPage() {
         </div>
       </div>
 
-      {/* Weekly Operating Hours */}
+      {/* Weekly Operating Hours
       <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-3">
         <h2 className="font-bold text-slate-900">Weekly Operating Hours</h2>
         <div className="divide-y divide-slate-100">
@@ -315,7 +316,7 @@ export function RestaurantSettingsPage() {
             </div>
           ))}
         </div>
-      </div>
+      </div> */}
 
       {savedMsg && <p className="text-sm font-medium text-emerald-600">{savedMsg}</p>}
 

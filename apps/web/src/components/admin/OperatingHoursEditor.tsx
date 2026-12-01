@@ -9,29 +9,24 @@ import {
   normalizeDayHours,
 } from '@menuorbit/shared';
 import { supabase } from '../../lib/supabase';
+import { useTenant } from '../../contexts/TenantContext';
 
-interface OperatingHoursEditorProps {
-  restaurantId: string;
-  initialHours?: Partial<WeeklyOperatingHours> | null;
-  onSaved?: (hours: WeeklyOperatingHours) => void;
-}
-
-export function OperatingHoursEditor({
-  restaurantId,
-  initialHours,
-  onSaved,
-}: OperatingHoursEditorProps) {
+export function OperatingHoursEditor() {
+  const { restaurant, settings, refreshTenant } = useTenant();
   const [hours, setHours] = useState<WeeklyOperatingHours>(DEFAULT_WEEKLY_HOURS);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState(false);
 
   useEffect(() => {
+    const rawHours = (settings as any)?.operating_hours;
     const normalized = {} as WeeklyOperatingHours;
     DAYS_ORDER.forEach(({ key }) => {
-      normalized[key] = normalizeDayHours(initialHours?.[key]);
+      normalized[key] = normalizeDayHours(rawHours?.[key]);
     });
     setHours(normalized);
-  }, [initialHours]);
+  }, [settings]);
+
+  if (!restaurant) return null;
 
   const updateDay = (day: DayOfWeek, patch: Partial<DayOperatingHours>) => {
     setHours((prev) => ({
@@ -53,14 +48,14 @@ export function OperatingHoursEditor({
     setSaving(true);
     setSavedMsg(false);
     const { error } = await supabase
-      .from('restaurants')
+      .from('restaurant_settings')
       .update({ operating_hours: hours })
-      .eq('id', restaurantId);
+      .eq('restaurant_id', restaurant.id);
 
     setSaving(false);
     if (!error) {
+      await refreshTenant();
       setSavedMsg(true);
-      onSaved?.(hours);
       setTimeout(() => setSavedMsg(false), 3000);
     }
   };
@@ -71,10 +66,10 @@ export function OperatingHoursEditor({
         <div>
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Clock className="h-4 w-4 text-orange-600" />
-            Operating Hours (Morning & Evening Shifts)
+            Weekly Operating Hours (Morning & Evening)
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Set separate lunch and dinner timings (e.g., 11:00 AM – 3:00 PM and 7:00 PM – 11:00 PM).
+            Set separate lunch and dinner shifts (e.g., 11:00 AM – 3:00 PM and 7:00 PM – 11:00 PM).
           </p>
         </div>
 
@@ -101,7 +96,6 @@ export function OperatingHoursEditor({
               }`}
             >
               <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                {/* Day Name & Full Day Closed Toggle */}
                 <div className="flex items-center justify-between xl:w-44 shrink-0">
                   <span className="font-bold text-sm text-slate-900">{label}</span>
                   <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer">
@@ -119,10 +113,9 @@ export function OperatingHoursEditor({
                   </label>
                 </div>
 
-                {/* Morning & Evening Shift Inputs */}
                 {!d.is_closed && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 flex-1">
-                    {/* Morning / Lunch Session */}
+                    {/* Morning Shift */}
                     <div
                       className={`flex flex-wrap items-center gap-2 p-2.5 rounded-lg border ${
                         d.morning_enabled
@@ -162,7 +155,7 @@ export function OperatingHoursEditor({
                       )}
                     </div>
 
-                    {/* Evening / Dinner Session */}
+                    {/* Evening Shift */}
                     <div
                       className={`flex flex-wrap items-center gap-2 p-2.5 rounded-lg border ${
                         d.evening_enabled

@@ -3,6 +3,7 @@ import { Upload, Save } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '@/contexts/TenantContext';
 import { slugify } from '@menuorbit/shared';
+import { OperatingHoursEditor } from '../../components/admin/OperatingHoursEditor';
 
 export function RestaurantProfilePage() {
   const { restaurant, refreshTenant } = useTenant();
