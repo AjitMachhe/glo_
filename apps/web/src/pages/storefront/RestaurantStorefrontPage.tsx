@@ -12,6 +12,7 @@ import {
   AlertCircle,
   Utensils,
   Navigation,
+  Wallet,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
@@ -42,6 +43,11 @@ export function RestaurantStorefrontPage() {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+
+  // Signed-in Customer & Dronam Wallet
+  const [customerUserId, setCustomerUserId] = useState<string | null>(null);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [useWallet, setUseWallet] = useState<boolean>(false);
 
   // Browsing filters
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
@@ -74,6 +80,30 @@ export function RestaurantStorefrontPage() {
   );
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+
+  // Load signed-in customer profile & wallet balance
+  useEffect(() => {
+    async function loadCustomerWallet() {
+      const { data } = await supabase.auth.getUser();
+      const uid = data.user?.id || null;
+      setCustomerUserId(uid);
+      if (!uid) return;
+
+      const { data: prof } = await supabase
+        .from('customer_profiles')
+        .select('full_name, phone, pincode, wallet_balance')
+        .eq('id', uid)
+        .maybeSingle();
+
+      if (prof) {
+        setWalletBalance(Number(prof.wallet_balance || 0));
+        if (prof.full_name) setCustomerName((prev) => prev || prof.full_name);
+        if (prof.phone) setCustomerPhone((prev) => prev || prof.phone);
+        if (prof.pincode) setDeliveryPincode((prev) => prev || prof.pincode);
+      }
+    }
+    loadCustomerWallet();
+  }, []);
 
   useEffect(() => {
     async function loadStorefront() {
@@ -129,7 +159,6 @@ export function RestaurantStorefrontPage() {
       if (catRes.data) setCategories(catRes.data as MenuCategory[]);
       if (itemRes.data) setItems(itemRes.data as MenuItem[]);
 
-      // Resolve table number if scanned from table QR
       if (tableIdFromQr) {
         const { data: tableData } = await supabase
           .from('tables')
@@ -239,6 +268,12 @@ export function RestaurantStorefrontPage() {
     appliedCoupon?.discount || 0
   );
 
+  const walletAppliedAmount =
+    useWallet && customerUserId && walletBalance > 0
+      ? Math.min(walletBalance, totals.totalAmount)
+      : 0;
+  const netPayable = Math.max(0, totals.totalAmount - walletAppliedAmount);
+
   // Coupon validation preview
   const handleApplyCoupon = async () => {
     if (!restaurant || !couponInput.trim()) return;
@@ -306,7 +341,6 @@ export function RestaurantStorefrontPage() {
       notes: c.notes,
     }));
 
-    // Reuse active table session ID if dining in so multiple rounds group cleanly
     let tableSessionId: string | null = null;
     if (orderType === 'dine_in' && tableIdFromQr) {
       const storageKey = `table_session_${restaurant.id}_${tableIdFromQr}`;
@@ -340,13 +374,28 @@ export function RestaurantStorefrontPage() {
       p_items: rpcItems,
     });
 
-    setSubmittingOrder(false);
-
     if (error || !data) {
+      setSubmittingOrder(false);
       setCheckoutError(error?.message || 'Unable to place order. Please try again.');
       return;
     }
 
+    // Link order to signed-in customer & deduct Dronam Wallet balance if toggled
+    if (customerUserId && data.order_id) {
+      if (walletAppliedAmount > 0) {
+        await supabase.rpc('apply_wallet_to_order', {
+          p_order_id: data.order_id,
+          p_amount: walletAppliedAmount,
+        });
+      } else {
+        await supabase
+          .from('orders')
+          .update({ customer_user_id: customerUserId })
+          .eq('id', data.order_id);
+      }
+    }
+
+    setSubmittingOrder(false);
     setCart([]);
     setCartOpen(false);
     navigate(`/track/${data.tracking_token}`);
@@ -775,6 +824,33 @@ export function RestaurantStorefrontPage() {
                 )}
               </div>
 
+              {/* Dronam Wallet Redemption */}
+              {customerUserId && walletBalance > 0 && (
+                <label className="flex items-center justify-between p-3 rounded-xl bg-orange-50 border border-orange-200 cursor-pointer">
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={useWallet}
+                      onChange={(e) => setUseWallet(e.target.checked)}
+                      className="rounded text-orange-600 focus:ring-orange-500"
+                    />
+                    <div>
+                      <p className="text-xs font-extrabold text-slate-900 flex items-center gap-1">
+                        <Wallet className="h-3.5 w-3.5 text-orange-600" /> Use Dronam Wallet
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Available balance: {formatCurrency(walletBalance)}
+                      </p>
+                    </div>
+                  </div>
+                  {useWallet && (
+                    <span className="text-xs font-extrabold text-emerald-700">
+                      -{formatCurrency(walletAppliedAmount)}
+                    </span>
+                  )}
+                </label>
+              )}
+
               {/* Bill Breakdown */}
               <div className="bg-slate-50 p-3.5 rounded-xl space-y-1.5 text-xs">
                 <div className="flex justify-between text-slate-600">
@@ -783,7 +859,7 @@ export function RestaurantStorefrontPage() {
                 </div>
                 {totals.discountAmount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-medium">
-                    <span>Discount</span>
+                    <span>Coupon Discount</span>
                     <span>-{formatCurrency(totals.discountAmount)}</span>
                   </div>
                 )}
@@ -807,9 +883,15 @@ export function RestaurantStorefrontPage() {
                     <span>{formatCurrency(totals.taxAmount)}</span>
                   </div>
                 )}
+                {walletAppliedAmount > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-semibold">
+                    <span>Dronam Wallet Used</span>
+                    <span>-{formatCurrency(walletAppliedAmount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-slate-200">
                   <span>To Pay</span>
-                  <span>{formatCurrency(totals.totalAmount)}</span>
+                  <span>{formatCurrency(netPayable)}</span>
                 </div>
               </div>
 
@@ -950,7 +1032,7 @@ export function RestaurantStorefrontPage() {
               >
                 {submittingOrder
                   ? 'Placing Order...'
-                  : `Place Order · ${formatCurrency(totals.totalAmount)}`}
+                  : `Place Order · ${formatCurrency(netPayable)}`}
               </button>
             </form>
           </div>
