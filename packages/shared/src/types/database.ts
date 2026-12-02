@@ -474,3 +474,11 @@ export interface Restaurant {
   featured_until?: string | null;
   featured_priority?: number;
 }
+
+export interface RestaurantSettings {
+  // ...keep all your existing fields...
+  max_delivery_radius_km?: number | null;
+  serviceable_pincodes?: string[] | null;
+  excluded_areas?: string[] | null;
+}
+

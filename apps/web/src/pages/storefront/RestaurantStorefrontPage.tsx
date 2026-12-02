@@ -11,6 +11,7 @@ import {
   Tag,
   AlertCircle,
   Utensils,
+  Navigation,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
@@ -21,6 +22,7 @@ import {
   Restaurant,
   RestaurantSettings,
   calculateCartTotals,
+  checkDeliveryEligibility,
   formatCurrency,
 } from '@menuorbit/shared';
 import { DietaryBadge } from '../../components/shared/DietaryBadge';
@@ -57,6 +59,9 @@ export function RestaurantStorefrontPage() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [addressLine, setAddressLine] = useState('');
   const [landmark, setLandmark] = useState('');
+  const [deliveryPincode, setDeliveryPincode] = useState('');
+  const [customerCoords, setCustomerCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [pinningLocation, setPinningLocation] = useState(false);
   const [specialInstructions, setSpecialInstructions] = useState('');
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<{
@@ -192,6 +197,41 @@ export function RestaurantStorefrontPage() {
     );
   };
 
+  const handlePinCustomerLocation = () => {
+    if (!navigator.geolocation) return;
+    setPinningLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setCustomerCoords({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
+        setPinningLocation(false);
+      },
+      () => setPinningLocation(false),
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const deliveryCheck =
+    orderType === 'delivery'
+      ? checkDeliveryEligibility(
+          {
+            restaurantLat: restaurant?.latitude,
+            restaurantLng: restaurant?.longitude,
+            maxRadiusKm: settings?.max_delivery_radius_km,
+            serviceablePincodes: settings?.serviceable_pincodes,
+            excludedAreas: settings?.excluded_areas,
+          },
+          {
+            lat: customerCoords?.lat,
+            lng: customerCoords?.lng,
+            pincode: deliveryPincode,
+            addressText: `${addressLine} ${landmark}`,
+          }
+        )
+      : { allowed: true };
+
   const totals = calculateCartTotals(
     cart,
     settings,
@@ -241,6 +281,13 @@ export function RestaurantStorefrontPage() {
     e.preventDefault();
     if (!restaurant || cart.length === 0) return;
 
+    if (orderType === 'delivery' && !deliveryCheck.allowed) {
+      setCheckoutError(
+        deliveryCheck.reason || 'Sorry, delivery is not available at this address.'
+      );
+      return;
+    }
+
     if (settings && totals.subtotal < Number(settings.min_order_amount)) {
       setCheckoutError(
         `Minimum order amount is ${formatCurrency(settings.min_order_amount)}.`
@@ -279,7 +326,13 @@ export function RestaurantStorefrontPage() {
       p_table_session_id: tableSessionId,
       p_delivery_address:
         orderType === 'delivery'
-          ? { address_line: addressLine.trim(), landmark: landmark.trim() }
+          ? {
+              address_line: addressLine.trim(),
+              landmark: landmark.trim(),
+              pincode: deliveryPincode.trim() || null,
+              lat: customerCoords?.lat ?? null,
+              lng: customerCoords?.lng ?? null,
+            }
           : null,
       p_special_instructions: specialInstructions.trim() || null,
       p_coupon_code: appliedCoupon?.code || null,
@@ -797,6 +850,40 @@ export function RestaurantStorefrontPage() {
                       onChange={(e) => setLandmark(e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                     />
+
+                    {/* PIN Code & GPS Location Check */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        placeholder="PIN Code (e.g. 416112)"
+                        value={deliveryPincode}
+                        onChange={(e) => setDeliveryPincode(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={handlePinCustomerLocation}
+                        disabled={pinningLocation}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                      >
+                        <Navigation className="h-3.5 w-3.5 text-orange-600" />
+                        {pinningLocation
+                          ? 'Locating...'
+                          : customerCoords
+                          ? `✓ Pinned${
+                              deliveryCheck.distanceKm != null
+                                ? ` (${deliveryCheck.distanceKm.toFixed(1)} km)`
+                                : ''
+                            }`
+                          : 'Pin My GPS'}
+                      </button>
+                    </div>
+
+                    {!deliveryCheck.allowed && (
+                      <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                        {deliveryCheck.reason} You can still order for{' '}
+                        <strong>Pickup</strong>.
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -858,7 +945,7 @@ export function RestaurantStorefrontPage() {
 
               <button
                 type="submit"
-                disabled={submittingOrder}
+                disabled={submittingOrder || !deliveryCheck.allowed}
                 className="w-full py-3.5 bg-orange-600 text-white font-bold rounded-xl text-sm hover:bg-orange-700 disabled:opacity-50"
               >
                 {submittingOrder
