@@ -81,7 +81,7 @@ export function RestaurantStorefrontPage() {
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
 
-  // Load signed-in customer profile & wallet balance
+  // 1. Load signed-in customer profile & wallet balance (gracefully ignores missing columns)
   useEffect(() => {
     async function loadCustomerWallet() {
       const { data } = await supabase.auth.getUser();
@@ -91,7 +91,7 @@ export function RestaurantStorefrontPage() {
 
       const { data: prof } = await supabase
         .from('customer_profiles')
-        .select('full_name, phone, pincode, wallet_balance')
+        .select('*')
         .eq('id', uid)
         .maybeSingle();
 
@@ -105,20 +105,20 @@ export function RestaurantStorefrontPage() {
     loadCustomerWallet();
   }, []);
 
+  // 2. Load restaurant, menu & optional settings
   useEffect(() => {
     async function loadStorefront() {
       if (!slug) return;
       setLoading(true);
+      setNotFound(false);
 
       const { data: rest } = await supabase
         .from('restaurants')
         .select('*')
         .eq('slug', slug)
-        .eq('status', 'active')
-        .is('deleted_at', null)
-        .single();
+        .maybeSingle();
 
-      if (!rest) {
+      if (!rest || rest.is_active === false) {
         setNotFound(true);
         setLoading(false);
         return;
@@ -131,33 +131,50 @@ export function RestaurantStorefrontPage() {
           .from('restaurant_settings')
           .select('*')
           .eq('restaurant_id', rest.id)
-          .single(),
+          .maybeSingle(),
         supabase
           .from('menu_categories')
           .select('*')
           .eq('restaurant_id', rest.id)
-          .eq('is_active', true)
-          .is('deleted_at', null)
           .order('sort_order'),
         supabase
           .from('menu_items')
           .select('*, menu_item_variants(*), menu_addon_groups(*, menu_item_addons(*))')
           .eq('restaurant_id', rest.id)
-          .is('deleted_at', null)
           .order('sort_order'),
       ]);
 
-      if (settingsRes.data) {
-        const s = settingsRes.data as RestaurantSettings;
-        setSettings(s);
-        if (!tableIdFromQr) {
-          if (s.accepts_delivery) setOrderType('delivery');
-          else if (s.accepts_pickup) setOrderType('pickup');
-          else if (s.accepts_dine_in) setOrderType('dine_in');
-        }
+      const fallbackSettings = {
+        restaurant_id: rest.id,
+        accepts_delivery: true,
+        accepts_pickup: true,
+        accepts_dine_in: true,
+        delivery_fee: 0,
+        free_delivery_above: null,
+        min_order_amount: 0,
+        packaging_fee: 0,
+        tax_percentage: 0,
+        avg_prep_time_mins: 25,
+        payment_methods: { cod: true, pay_at_restaurant: true, upi: true },
+      } as unknown as RestaurantSettings;
+
+      const activeSettings = (settingsRes.data as RestaurantSettings) || fallbackSettings;
+      setSettings(activeSettings);
+
+      if (!tableIdFromQr) {
+        if (activeSettings.accepts_delivery) setOrderType('delivery');
+        else if (activeSettings.accepts_pickup) setOrderType('pickup');
+        else if (activeSettings.accepts_dine_in) setOrderType('dine_in');
       }
-      if (catRes.data) setCategories(catRes.data as MenuCategory[]);
-      if (itemRes.data) setItems(itemRes.data as MenuItem[]);
+
+      if (catRes.data) {
+        setCategories(
+          (catRes.data as MenuCategory[]).filter((c: any) => c.is_active !== false && !c.deleted_at)
+        );
+      }
+      if (itemRes.data) {
+        setItems((itemRes.data as MenuItem[]).filter((i: any) => !i.deleted_at));
+      }
 
       if (tableIdFromQr) {
         const { data: tableData } = await supabase
@@ -165,78 +182,7 @@ export function RestaurantStorefrontPage() {
           .select('table_number, floor_or_zone')
           .eq('id', tableIdFromQr)
           .eq('restaurant_id', rest.id)
-          .single();
-        if (tableData) {
-          setTableLabel(`Table ${tableData.table_number} (${tableData.floor_or_zone})`);
-        }
-      }
-
-      setLoading(false);
-    }
-
-    loadStorefront();
-    // Pre-fill cart automatically when arriving from Dronam "1-Click Reorder"
-  useEffect(() => {
-    async function loadStorefront() {
-      if (!slug) return;
-      setLoading(true);
-
-      const { data: rest } = await supabase
-        .from('restaurants')
-        .select('*')
-        .eq('slug', slug)
-        .eq('is_active', true)
-        .is('deleted_at', null)
-        .single();
-
-      if (!rest) {
-        setNotFound(true);
-        setLoading(false);
-        return;
-      }
-
-      setRestaurant(rest as Restaurant);
-
-      const [settingsRes, catRes, itemRes] = await Promise.all([
-        supabase
-          .from('restaurant_settings')
-          .select('*')
-          .eq('restaurant_id', rest.id)
-          .single(),
-        supabase
-          .from('menu_categories')
-          .select('*')
-          .eq('restaurant_id', rest.id)
-          .eq('is_active', true)
-          .is('deleted_at', null)
-          .order('sort_order'),
-        supabase
-          .from('menu_items')
-          .select('*, menu_item_variants(*), menu_addon_groups(*, menu_item_addons(*))')
-          .eq('restaurant_id', rest.id)
-          .is('deleted_at', null)
-          .order('sort_order'),
-      ]);
-
-      if (settingsRes.data) {
-        const s = settingsRes.data as RestaurantSettings;
-        setSettings(s);
-        if (!tableIdFromQr) {
-          if (s.accepts_delivery) setOrderType('delivery');
-          else if (s.accepts_pickup) setOrderType('pickup');
-          else if (s.accepts_dine_in) setOrderType('dine_in');
-        }
-      }
-      if (catRes.data) setCategories(catRes.data as MenuCategory[]);
-      if (itemRes.data) setItems(itemRes.data as MenuItem[]);
-
-      if (tableIdFromQr) {
-        const { data: tableData } = await supabase
-          .from('tables')
-          .select('table_number, floor_or_zone')
-          .eq('id', tableIdFromQr)
-          .eq('restaurant_id', rest.id)
-          .single();
+          .maybeSingle();
         if (tableData) {
           setTableLabel(`Table ${tableData.table_number} (${tableData.floor_or_zone})`);
         }
@@ -248,7 +194,7 @@ export function RestaurantStorefrontPage() {
     loadStorefront();
   }, [slug, tableIdFromQr]);
 
-  // Pre-fill cart automatically when arriving from Dronam "1-Click Reorder"
+  // 3. Pre-fill cart automatically when arriving from Dronam "1-Click Reorder"
   useEffect(() => {
     const reorderId = searchParams.get('reorder');
     if (!reorderId || !restaurant || items.length === 0) return;
@@ -295,10 +241,7 @@ export function RestaurantStorefrontPage() {
 
     loadReorderItems();
   }, [searchParams, restaurant, items]);
-  
-  }, [slug, tableIdFromQr]);
 
-  // Cart manipulation
   const addItemToCart = (newItem: CartItem) => {
     setCart((prev) => {
       const existingIdx = prev.findIndex((i) => i.cartKey === newItem.cartKey);
@@ -395,7 +338,6 @@ export function RestaurantStorefrontPage() {
       : 0;
   const netPayable = Math.max(0, totals.totalAmount - walletAppliedAmount);
 
-  // Coupon validation preview
   const handleApplyCoupon = async () => {
     if (!restaurant || !couponInput.trim()) return;
     setCouponError('');
@@ -406,7 +348,7 @@ export function RestaurantStorefrontPage() {
       .eq('restaurant_id', restaurant.id)
       .ilike('code', couponInput.trim())
       .eq('is_active', true)
-      .single();
+      .maybeSingle();
 
     if (!coupon) {
       setCouponError('Invalid or expired coupon code.');
@@ -432,7 +374,6 @@ export function RestaurantStorefrontPage() {
     setAppliedCoupon({ code: coupon.code, discount });
   };
 
-  // Place Order via Authoritative Server-Side RPC
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restaurant || cart.length === 0) return;
@@ -444,7 +385,7 @@ export function RestaurantStorefrontPage() {
       return;
     }
 
-    if (settings && totals.subtotal < Number(settings.min_order_amount)) {
+    if (settings && totals.subtotal < Number(settings.min_order_amount || 0)) {
       setCheckoutError(
         `Minimum order amount is ${formatCurrency(settings.min_order_amount)}.`
       );
@@ -501,7 +442,6 @@ export function RestaurantStorefrontPage() {
       return;
     }
 
-    // Link order to signed-in customer & deduct Dronam Wallet balance if toggled
     if (customerUserId && data.order_id) {
       if (walletAppliedAmount > 0) {
         await supabase.rpc('apply_wallet_to_order', {
@@ -553,6 +493,12 @@ export function RestaurantStorefrontPage() {
     return matchesCat && matchesSearch && matchesVeg;
   });
 
+  const paymentMethods = settings?.payment_methods || {
+    cod: true,
+    pay_at_restaurant: true,
+    upi: true,
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 pb-28">
       {/* Restaurant Hero Header */}
@@ -593,21 +539,25 @@ export function RestaurantStorefrontPage() {
                 )}
               </div>
 
-              {restaurant.cuisine_types?.length > 0 && (
+              {(restaurant.cuisine_types || []).length > 0 && (
                 <p className="text-xs text-slate-500 mt-0.5">
                   {restaurant.cuisine_types.join(' · ')}
                 </p>
               )}
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-slate-500">
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                  {restaurant.address}, {restaurant.city}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  {restaurant.phone}
-                </span>
+                {(restaurant.address || restaurant.city) && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                    {[restaurant.address, restaurant.city].filter(Boolean).join(', ')}
+                  </span>
+                )}
+                {restaurant.phone && (
+                  <span className="inline-flex items-center gap-1">
+                    <Phone className="h-3.5 w-3.5 text-slate-400" />
+                    {restaurant.phone}
+                  </span>
+                )}
                 {settings?.fssai_number && (
                   <span className="text-slate-400">FSSAI: {settings.fssai_number}</span>
                 )}
@@ -653,7 +603,6 @@ export function RestaurantStorefrontPage() {
             </button>
           </div>
 
-          {/* Horizontal Category Pills */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
             <button
               onClick={() => setActiveCategoryId('all')}
@@ -745,7 +694,6 @@ export function RestaurantStorefrontPage() {
                     )}
                   </div>
 
-                  {/* Image & Add Button */}
                   <div className="flex flex-col items-center justify-between shrink-0 w-24">
                     {item.image_url ? (
                       <img
@@ -825,7 +773,6 @@ export function RestaurantStorefrontPage() {
             </div>
 
             <form onSubmit={handlePlaceOrder} className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Order Mode Selector */}
               <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1 rounded-xl">
                 {settings?.accepts_delivery && (
                   <button
@@ -868,7 +815,6 @@ export function RestaurantStorefrontPage() {
                 )}
               </div>
 
-              {/* Cart Items */}
               <div className="space-y-3 divide-y divide-slate-100">
                 {cart.map((c) => {
                   const itemUnit =
@@ -917,7 +863,6 @@ export function RestaurantStorefrontPage() {
                 })}
               </div>
 
-              {/* Coupon Code */}
               <div className="pt-3 border-t border-slate-100">
                 <div className="flex gap-2">
                   <div className="relative flex-1">
@@ -945,7 +890,6 @@ export function RestaurantStorefrontPage() {
                 )}
               </div>
 
-              {/* Dronam Wallet Redemption */}
               {customerUserId && walletBalance > 0 && (
                 <label className="flex items-center justify-between p-3 rounded-xl bg-orange-50 border border-orange-200 cursor-pointer">
                   <div className="flex items-center gap-2.5">
@@ -972,7 +916,6 @@ export function RestaurantStorefrontPage() {
                 </label>
               )}
 
-              {/* Bill Breakdown */}
               <div className="bg-slate-50 p-3.5 rounded-xl space-y-1.5 text-xs">
                 <div className="flex justify-between text-slate-600">
                   <span>Item Subtotal</span>
@@ -1000,7 +943,7 @@ export function RestaurantStorefrontPage() {
                 )}
                 {totals.taxAmount > 0 && (
                   <div className="flex justify-between text-slate-600">
-                    <span>GST / Taxes ({settings?.tax_percentage}%)</span>
+                    <span>GST / Taxes ({settings?.tax_percentage || 0}%)</span>
                     <span>{formatCurrency(totals.taxAmount)}</span>
                   </div>
                 )}
@@ -1016,7 +959,6 @@ export function RestaurantStorefrontPage() {
                 </div>
               </div>
 
-              {/* Customer Contact & Address */}
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Your Details
@@ -1054,7 +996,6 @@ export function RestaurantStorefrontPage() {
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                     />
 
-                    {/* PIN Code & GPS Location Check */}
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         placeholder="PIN Code (e.g. 416112)"
@@ -1098,13 +1039,12 @@ export function RestaurantStorefrontPage() {
                 />
               </div>
 
-              {/* Payment Method */}
               <div className="space-y-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Payment Method
                 </h3>
                 <div className="space-y-1.5 text-sm">
-                  {settings?.payment_methods.cod && orderType === 'delivery' && (
+                  {paymentMethods.cod && orderType === 'delivery' && (
                     <label className="flex items-center gap-2 p-2.5 border border-slate-200 rounded-lg cursor-pointer">
                       <input
                         type="radio"
@@ -1115,7 +1055,7 @@ export function RestaurantStorefrontPage() {
                       <span>Cash on Delivery (COD)</span>
                     </label>
                   )}
-                  {settings?.payment_methods.pay_at_restaurant && orderType !== 'delivery' && (
+                  {paymentMethods.pay_at_restaurant && orderType !== 'delivery' && (
                     <label className="flex items-center gap-2 p-2.5 border border-slate-200 rounded-lg cursor-pointer">
                       <input
                         type="radio"
@@ -1126,7 +1066,7 @@ export function RestaurantStorefrontPage() {
                       <span>Pay at Counter / Table</span>
                     </label>
                   )}
-                  {settings?.payment_methods.upi && (
+                  {paymentMethods.upi && (
                     <label className="flex items-center gap-2 p-2.5 border border-slate-200 rounded-lg cursor-pointer">
                       <input
                         type="radio"
