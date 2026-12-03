@@ -110,20 +110,31 @@ export function CustomerAccountPage() {
       setMaxWalletCap(Number(settingsData.max_wallet_topup_balance ?? 1000));
     }
 
-    if (existingProf) {
+    if (existingProf && existingProf.referral_code) {
       setProfile(existingProf);
     } else {
-      // Create profile row automatically so user immediately gets a referral_code
+      // Ensure row exists and has a generated referral_code
+      const fallbackCode = uid.replace(/-/g, '').slice(0, 8).toUpperCase();
       const { data: createdProf } = await supabase
         .from('customer_profiles')
         .upsert({
           id: uid,
-          email: userEmail || null,
-          marketing_opt_in: true,
+          email: userEmail || existingProf?.email || null,
+          referral_code: existingProf?.referral_code || fallbackCode,
+          marketing_opt_in: existingProf?.marketing_opt_in ?? true,
         })
         .select('*')
-        .single();
-      if (createdProf) setProfile(createdProf);
+        .maybeSingle();
+
+      if (createdProf) {
+        setProfile(createdProf);
+      } else {
+        setProfile((prev) => ({
+          ...prev,
+          ...(existingProf || {}),
+          referral_code: existingProf?.referral_code || fallbackCode,
+        }));
+      }
     }
 
     const [{ data: txRows }, { data: orderRows }] = await Promise.all([
@@ -132,11 +143,11 @@ export function CustomerAccountPage() {
         .select('id, type, amount, description, created_at')
         .eq('user_id', uid)
         .order('created_at', { ascending: false })
-        .limit(15),
+        .limit(30),
       supabase
         .from('orders')
         .select(
-          `*, restaurants(name, slug, phone), delivery_riders(full_name, phone, vehicle_number)`
+          `*, restaurants(name, slug, phone), delivery_riders(full_name, phone, vehicle_number), order_items(item_name, quantity)`
         )
         .eq('customer_user_id', uid)
         .order('created_at', { ascending: false }),
@@ -163,6 +174,7 @@ export function CustomerAccountPage() {
         await supabase.from('customer_profiles').upsert({
           id: data.user.id,
           email,
+          referral_code: data.user.id.replace(/-/g, '').slice(0, 8).toUpperCase(),
           marketing_opt_in: true,
         });
       }
@@ -309,6 +321,9 @@ export function CustomerAccountPage() {
 
   const walletBalance = Number(profile.wallet_balance || 0);
   const remainingTopupRoom = Math.max(0, maxWalletCap - walletBalance);
+  const totalReferralEarned = transactions
+    .filter((t) => t.type === 'referral_reward')
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
 
   return (
     <div className="min-h-screen bg-slate-50 pb-14">
@@ -411,8 +426,13 @@ export function CustomerAccountPage() {
           {/* Refer & Earn Card */}
           <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-5 rounded-2xl space-y-4 flex flex-col justify-between">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-300 text-[11px] font-bold">
-                <Gift className="h-3.5 w-3.5" /> Lifetime Referral Rewards
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-300 text-[11px] font-bold">
+                  <Gift className="h-3.5 w-3.5" /> Lifetime Referral Rewards
+                </div>
+                <span className="text-xs font-extrabold text-emerald-400">
+                  Earned: {formatCurrency(totalReferralEarned)}
+                </span>
               </div>
               <h2 className="text-lg font-black">
                 Earn {commissionRate}% on Every Friend’s Order
@@ -427,7 +447,7 @@ export function CustomerAccountPage() {
               <div className="flex items-center gap-2 bg-white/10 border border-white/15 rounded-xl px-3 py-2">
                 <input
                   readOnly
-                  value={referralLink || 'Generating your referral link...'}
+                  value={referralLink || 'Loading referral link...'}
                   className="bg-transparent text-xs text-white/90 w-full focus:outline-none font-mono"
                 />
                 <button
@@ -458,7 +478,7 @@ export function CustomerAccountPage() {
           </div>
         </div>
 
-        {/* Main Grid: Profile + Wallet Ledger on Left, Orders on Right */}
+        {/* Main Grid: Profile + Wallet & Referral Ledger on Left, Orders on Right */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="space-y-6">
             {/* Customer Taste & Location Profile */}
@@ -538,9 +558,28 @@ export function CustomerAccountPage() {
               </button>
             </form>
 
-            {/* Wallet & Referral Points Ledger */}
+            {/* Wallet & Referral Balance History */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
-              <h3 className="font-extrabold text-sm text-slate-900">Wallet & Rewards History</h3>
+              <div className="flex items-center justify-between">
+                <h3 className="font-extrabold text-sm text-slate-900">Wallet & Referral History</h3>
+                <span className="text-[11px] font-extrabold text-orange-600">
+                  Bal: {formatCurrency(walletBalance)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                <div>
+                  <p className="text-[10px] text-slate-500">Referral Rewards</p>
+                  <p className="font-extrabold text-emerald-700">
+                    +{formatCurrency(totalReferralEarned)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500">Wallet Balance</p>
+                  <p className="font-extrabold text-slate-900">{formatCurrency(walletBalance)}</p>
+                </div>
+              </div>
+
               {transactions.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No wallet top-ups or referral earnings yet.
@@ -548,7 +587,8 @@ export function CustomerAccountPage() {
               ) : (
                 <div className="divide-y divide-slate-100">
                   {transactions.map((tx) => {
-                    const isCredit = tx.type === 'topup' || tx.type === 'referral_reward' || tx.type === 'refund';
+                    const isCredit =
+                      tx.type === 'topup' || tx.type === 'referral_reward' || tx.type === 'refund';
                     return (
                       <div key={tx.id} className="py-2.5 flex items-center justify-between gap-2">
                         <div className="min-w-0">
@@ -575,7 +615,7 @@ export function CustomerAccountPage() {
             </div>
           </div>
 
-          {/* Order History & Active Calls */}
+          {/* Order History & 1-Click Reorder */}
           <div className="lg:col-span-2 space-y-4">
             <h2 className="font-extrabold text-base text-slate-900">
               Your Orders ({orders.length})
@@ -591,6 +631,10 @@ export function CustomerAccountPage() {
             ) : (
               orders.map((o) => {
                 const callAllowed = isOrderCallAllowed(o.status);
+                const itemSummary = (o.order_items || [])
+                  .map((i: any) => `${i.quantity}x ${i.item_name}`)
+                  .join(', ');
+
                 return (
                   <div
                     key={o.id}
@@ -604,6 +648,11 @@ export function CustomerAccountPage() {
                         <h3 className="font-extrabold text-base text-slate-900">
                           {o.restaurants?.name || 'Restaurant'}
                         </h3>
+                        {itemSummary && (
+                          <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
+                            {itemSummary}
+                          </p>
+                        )}
                       </div>
                       <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-[11px] font-bold uppercase">
                         {o.status.replace(/_/g, ' ')}
@@ -675,10 +724,10 @@ export function CustomerAccountPage() {
                       </div>
                     )}
 
-                    {/* Completed Order Actions: Rate & Reorder */}
-                    {o.status === 'completed' && (
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                        {!o.is_reviewed ? (
+                    {/* Rate & 1-Click Reorder */}
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                      {o.status === 'completed' ? (
+                        !o.is_reviewed ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -691,18 +740,22 @@ export function CustomerAccountPage() {
                           </button>
                         ) : (
                           <span className="text-xs font-semibold text-emerald-700">✓ Reviewed</span>
-                        )}
+                        )
+                      ) : (
+                        <span className="text-[11px] text-slate-400">
+                          {o.order_type ? o.order_type.replace('_', ' ').toUpperCase() : 'DELIVERY'}
+                        </span>
+                      )}
 
-                        {o.restaurants?.slug && (
-                          <a
-                            href={`${STOREFRONT_BASE_URL}/r/${o.restaurants.slug}`}
-                            className="inline-flex items-center gap-1 text-xs font-bold text-slate-800 hover:text-orange-600"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" /> Order Again
-                          </a>
-                        )}
-                      </div>
-                    )}
+                      {o.restaurants?.slug && (
+                        <a
+                          href={`${STOREFRONT_BASE_URL}/r/${o.restaurants.slug}?reorder=${o.id}`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-700"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> 1-Click Reorder
+                        </a>
+                      )}
+                    </div>
                   </div>
                 );
               })
