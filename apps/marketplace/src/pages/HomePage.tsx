@@ -11,6 +11,7 @@ import {
   User,
   ExternalLink,
   Tag,
+  Wallet,
 } from 'lucide-react';
 import { formatCurrency, getStoreOpenStatus } from '@menuorbit/shared';
 import { STOREFRONT_BASE_URL, supabase } from '../lib/supabase';
@@ -19,19 +20,20 @@ interface MarketplaceRestaurant {
   id: string;
   name: string;
   slug: string;
-  logo_url: string | null;
-  banner_url: string | null;
-  cuisine_types: string[] | null;
-  city: string | null;
-  address: string | null;
-  is_pure_veg: boolean;
-  latitude: number | null;
-  longitude: number | null;
-  avg_rating: number;
-  rating_count: number;
-  featured_until: string | null;
-  featured_priority: number;
-  is_accepting_orders: boolean;
+  logo_url?: string | null;
+  cover_url?: string | null;
+  banner_url?: string | null;
+  cuisine_types?: string[] | null;
+  city?: string | null;
+  address?: string | null;
+  is_pure_veg?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  avg_rating?: number;
+  rating_count?: number;
+  featured_until?: string | null;
+  featured_priority?: number;
+  is_accepting_orders?: boolean;
   restaurant_settings?: {
     delivery_fee: number;
     free_delivery_above: number | null;
@@ -68,6 +70,8 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
 export function HomePage() {
   const [restaurants, setRestaurants] = useState<MarketplaceRestaurant[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
 
   // Search & Filters
   const [query, setQuery] = useState('');
@@ -84,27 +88,38 @@ export function HomePage() {
   useEffect(() => {
     async function loadMarketplace() {
       setLoading(true);
-      const { data } = await supabase
-        .from('restaurants')
-        .select(
-          `
-          id, name, slug, logo_url, banner_url, cuisine_types, city, address,
-          is_pure_veg, latitude, longitude, avg_rating, rating_count,
-          featured_until, featured_priority, is_accepting_orders,
-          restaurant_settings(delivery_fee, free_delivery_above, min_order_amount, avg_prep_time_mins, operating_hours),
-          menu_items(id, name, base_price, dietary_type, is_available),
-          coupons(code, discount_type, discount_value, is_active)
-        `
-        )
-        .eq('is_active', true)
-        .eq('is_marketplace_listed', true);
+      setFetchError(null);
 
-      if (data) setRestaurants(data as unknown as MarketplaceRestaurant[]);
+      const { data, error } = await supabase
+        .from('restaurants')
+        .select('*')
+        .eq('is_active', true);
+
+      if (error) {
+        setFetchError(error.message);
+      } else if (data) {
+        const listed = (data as unknown as MarketplaceRestaurant[]).filter(
+          (r: any) => r.is_marketplace_listed !== false
+        );
+        setRestaurants(listed);
+      }
       setLoading(false);
     }
-    loadMarketplace();
-  }, []);
 
+    async function loadHeaderWallet() {
+      const { data } = await supabase.auth.getUser();
+      if (!data.user?.id) return;
+      const { data: prof } = await supabase
+        .from('customer_profiles')
+        .select('wallet_balance')
+        .eq('id', data.user.id)
+        .maybeSingle();
+      if (prof) setWalletBalance(Number(prof.wallet_balance || 0));
+    }
+
+    loadMarketplace();
+    loadHeaderWallet();
+  }, []);
   const detectLocation = () => {
     if (!navigator.geolocation) return;
     setLocating(true);
@@ -140,7 +155,8 @@ export function HomePage() {
       .map((r) => {
         const settings = r.restaurant_settings?.[0];
         const scheduleStatus = getStoreOpenStatus(settings?.operating_hours);
-        const isOpen = r.is_accepting_orders && scheduleStatus.isOpen;
+        const accepting = r.is_accepting_orders ?? true;
+        const isOpen = accepting && scheduleStatus.isOpen;
 
         const distanceKm =
           userCoords && r.latitude != null && r.longitude != null
@@ -148,7 +164,7 @@ export function HomePage() {
             : null;
 
         const isFeatured =
-          r.featured_until !== null && new Date(r.featured_until).getTime() > now;
+          Boolean(r.featured_until) && new Date(r.featured_until!).getTime() > now;
 
         const matchingDishes = q
           ? (r.menu_items || []).filter(
@@ -182,10 +198,13 @@ export function HomePage() {
         return true;
       })
       .sort((a, b) => {
-        // Featured listings always float to top first
         if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
-        if (a.isFeatured && b.isFeatured && a.featured_priority !== b.featured_priority) {
-          return b.featured_priority - a.featured_priority;
+        if (
+          a.isFeatured &&
+          b.isFeatured &&
+          (a.featured_priority || 0) !== (b.featured_priority || 0)
+        ) {
+          return (b.featured_priority || 0) - (a.featured_priority || 0);
         }
 
         if (sortBy === 'distance' && a.distanceKm !== null && b.distanceKm !== null) {
@@ -224,11 +243,21 @@ export function HomePage() {
             >
               List Your Restaurant
             </a>
+
+            {walletBalance !== null && (
+              <Link
+                to="/account"
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-xs font-extrabold hover:bg-orange-100"
+              >
+                <Wallet className="h-3.5 w-3.5" /> {formatCurrency(walletBalance)}
+              </Link>
+            )}
+
             <Link
               to="/account"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
             >
-              <User className="h-3.5 w-3.5" /> My Orders & Profile
+              <User className="h-3.5 w-3.5" /> My Orders & Wallet
             </Link>
           </div>
         </div>
@@ -245,7 +274,6 @@ export function HomePage() {
           </p>
 
           <div className="bg-white p-2 rounded-2xl shadow-lg flex flex-col sm:flex-row gap-2 text-slate-900">
-            {/* City Dropdown + GPS Button */}
             <div className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 rounded-xl sm:w-56">
               <MapPin className="h-4 w-4 text-orange-600 shrink-0" />
               <select
@@ -269,7 +297,6 @@ export function HomePage() {
               </button>
             </div>
 
-            {/* Search Input */}
             <div className="flex-1 flex items-center gap-2 px-3 py-2">
               <Search className="h-4 w-4 text-slate-400 shrink-0" />
               <input
@@ -348,6 +375,12 @@ export function HomePage() {
           </div>
         )}
 
+        {fetchError && (
+          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+            Error loading restaurants: {fetchError}
+          </div>
+        )}
+
         {/* Restaurant Cards Grid */}
         {loading ? (
           <div className="py-16 text-center text-sm text-slate-400">
@@ -364,6 +397,7 @@ export function HomePage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredList.map((r) => {
               const activeOffer = (r.coupons || []).find((c) => c.is_active);
+              const heroImg = r.cover_url || r.banner_url;
               return (
                 <a
                   key={r.id}
@@ -375,9 +409,9 @@ export function HomePage() {
                   <div>
                     {/* Banner */}
                     <div className="h-40 bg-slate-100 relative overflow-hidden">
-                      {r.banner_url ? (
+                      {heroImg ? (
                         <img
-                          src={r.banner_url}
+                          src={heroImg}
                           alt={r.name}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
@@ -427,7 +461,7 @@ export function HomePage() {
 
                         <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-extrabold shrink-0">
                           <Star className="h-3.5 w-3.5 fill-emerald-600 text-emerald-600" />
-                          {Number(r.avg_rating) > 0 ? Number(r.avg_rating).toFixed(1) : 'NEW'}
+                          {Number(r.avg_rating || 0) > 0 ? Number(r.avg_rating).toFixed(1) : 'NEW'}
                         </div>
                       </div>
 
