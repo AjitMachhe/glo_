@@ -91,18 +91,17 @@ export function HomePage() {
       setFetchError(null);
 
       const { data, error } = await supabase
-        .from('restaurants')
-        .select('*')
-        .eq('is_active', true);
+  .from('restaurants')
+  .select('*');
 
-      if (error) {
-        setFetchError(error.message);
-      } else if (data) {
-        const listed = (data as unknown as MarketplaceRestaurant[]).filter(
-          (r: any) => r.is_marketplace_listed !== false
-        );
-        setRestaurants(listed);
-      }
+if (error) {
+  setFetchError(error.message);
+} else if (data) {
+  const listed = (data as unknown as MarketplaceRestaurant[]).filter(
+    (r: any) => r.is_active !== false && r.is_marketplace_listed !== false
+  );
+  setRestaurants(listed);
+}
       setLoading(false);
     }
 
