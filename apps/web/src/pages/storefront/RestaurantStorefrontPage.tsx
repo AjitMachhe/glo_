@@ -175,6 +175,54 @@ export function RestaurantStorefrontPage() {
     }
 
     loadStorefront();
+    // Pre-fill cart automatically when arriving from Dronam "1-Click Reorder"
+  useEffect(() => {
+    const reorderId = searchParams.get('reorder');
+    if (!reorderId || !restaurant || items.length === 0) return;
+
+    async function loadReorderItems() {
+      const { data: prevItems } = await supabase
+        .from('order_items')
+        .select('menu_item_id, variant_id, quantity, notes')
+        .eq('order_id', reorderId);
+
+      if (!prevItems || prevItems.length === 0) return;
+
+      const rebuiltCart: CartItem[] = [];
+      for (const prev of prevItems) {
+        const menuItem = items.find((m) => m.id === prev.menu_item_id && m.is_available);
+        if (!menuItem) continue;
+
+        const variant = prev.variant_id
+          ? (menuItem.menu_item_variants || []).find((v) => v.id === prev.variant_id)
+          : null;
+        const unitPrice = variant
+          ? Number(variant.price)
+          : Number(menuItem.discounted_price ?? menuItem.base_price);
+
+        rebuiltCart.push({
+          cartKey: `${menuItem.id}::${variant?.id || 'base'}::::`,
+          menu_item_id: menuItem.id,
+          name: menuItem.name,
+          dietary_type: menuItem.dietary_type,
+          variant_id: variant?.id || null,
+          variant_name: variant?.name || null,
+          unit_price: unitPrice,
+          addons: [],
+          quantity: Number(prev.quantity) || 1,
+          notes: prev.notes || '',
+        });
+      }
+
+      if (rebuiltCart.length > 0) {
+        setCart(rebuiltCart);
+        setCartOpen(true);
+      }
+    }
+
+    loadReorderItems();
+  }, [searchParams, restaurant, items]);
+  
   }, [slug, tableIdFromQr]);
 
   // Cart manipulation

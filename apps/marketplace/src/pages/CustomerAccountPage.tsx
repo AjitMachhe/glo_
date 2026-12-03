@@ -229,8 +229,12 @@ export function CustomerAccountPage() {
     loadCustomerData(user.id, user.email);
   };
 
-  const referralLink = profile.referral_code
-    ? `${window.location.origin}/?ref=${profile.referral_code}`
+  const effectiveReferralCode =
+    profile.referral_code ||
+    (user?.id ? user.id.replace(/-/g, '').slice(0, 8).toUpperCase() : '');
+
+  const referralLink = effectiveReferralCode
+    ? `${window.location.origin}/?ref=${effectiveReferralCode}`
     : '';
 
   const handleCopyReferral = async () => {
@@ -240,12 +244,12 @@ export function CustomerAccountPage() {
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
-  const handleShareWhatsApp = () => {
+const handleShareWhatsApp = () => {
     if (!referralLink) return;
     const text = encodeURIComponent(
       `Order fresh food directly from local restaurants on Dronam! Use my invite link: ${referralLink}`
     );
-    window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
+    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
   };
 
   const submitReview = async (e: React.FormEvent) => {
