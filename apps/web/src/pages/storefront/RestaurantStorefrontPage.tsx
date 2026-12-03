@@ -177,6 +177,79 @@ export function RestaurantStorefrontPage() {
     loadStorefront();
     // Pre-fill cart automatically when arriving from Dronam "1-Click Reorder"
   useEffect(() => {
+    async function loadStorefront() {
+      if (!slug) return;
+      setLoading(true);
+
+      const { data: rest } = await supabase
+        .from('restaurants')
+        .select('*')
+        .eq('slug', slug)
+        .eq('is_active', true)
+        .is('deleted_at', null)
+        .single();
+
+      if (!rest) {
+        setNotFound(true);
+        setLoading(false);
+        return;
+      }
+
+      setRestaurant(rest as Restaurant);
+
+      const [settingsRes, catRes, itemRes] = await Promise.all([
+        supabase
+          .from('restaurant_settings')
+          .select('*')
+          .eq('restaurant_id', rest.id)
+          .single(),
+        supabase
+          .from('menu_categories')
+          .select('*')
+          .eq('restaurant_id', rest.id)
+          .eq('is_active', true)
+          .is('deleted_at', null)
+          .order('sort_order'),
+        supabase
+          .from('menu_items')
+          .select('*, menu_item_variants(*), menu_addon_groups(*, menu_item_addons(*))')
+          .eq('restaurant_id', rest.id)
+          .is('deleted_at', null)
+          .order('sort_order'),
+      ]);
+
+      if (settingsRes.data) {
+        const s = settingsRes.data as RestaurantSettings;
+        setSettings(s);
+        if (!tableIdFromQr) {
+          if (s.accepts_delivery) setOrderType('delivery');
+          else if (s.accepts_pickup) setOrderType('pickup');
+          else if (s.accepts_dine_in) setOrderType('dine_in');
+        }
+      }
+      if (catRes.data) setCategories(catRes.data as MenuCategory[]);
+      if (itemRes.data) setItems(itemRes.data as MenuItem[]);
+
+      if (tableIdFromQr) {
+        const { data: tableData } = await supabase
+          .from('tables')
+          .select('table_number, floor_or_zone')
+          .eq('id', tableIdFromQr)
+          .eq('restaurant_id', rest.id)
+          .single();
+        if (tableData) {
+          setTableLabel(`Table ${tableData.table_number} (${tableData.floor_or_zone})`);
+        }
+      }
+
+      setLoading(false);
+    }
+
+    loadStorefront();
+  }, [slug, tableIdFromQr]);
+
+  // Pre-fill cart automatically when arriving from Dronam "1-Click Reorder"
+  useEffect(() => {
     const reorderId = searchParams.get('reorder');
     if (!reorderId || !restaurant || items.length === 0) return;
 
