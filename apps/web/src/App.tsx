@@ -22,6 +22,7 @@ import { SalesReportsPage } from './pages/admin/SalesReportsPage';
 import { RestaurantProfilePage } from './pages/admin/RestaurantProfilePage';
 import { RestaurantSettingsPage } from './pages/admin/RestaurantSettingsPage';
 import { StaffManagerPage } from './pages/admin/StaffManagerPage';
+import { CustomersPage } from './pages/admin/CustomersPage'; 
 
 export function App() {
   return (
@@ -63,13 +64,14 @@ export function App() {
               </ProtectedRoute>
             }
           >
-            <Route index element={<LiveOrdersPage />} />
-            <Route path="menu" element={<MenuBuilderPage />} />
-            <Route path="tables-qr" element={<TablesQrPage />} />
-            <Route path="reports" element={<SalesReportsPage />} />
-            <Route path="profile" element={<RestaurantProfilePage />} />
-            <Route path="settings" element={<RestaurantSettingsPage />} />
-            <Route path="staff" element={<StaffManagerPage />} />
+          <Route index element={<LiveOrdersPage />} />
+          <Route path="menu" element={<MenuBuilderPage />} />
+          <Route path="tables-qr" element={<TablesQrPage />} />
+          <Route path="customers" element={<CustomersPage />} />
+          <Route path="reports" element={<SalesReportsPage />} />
+          <Route path="profile" element={<RestaurantProfilePage />} />
+          <Route path="settings" element={<RestaurantSettingsPage />} />
+          <Route path="staff" element={<StaffManagerPage />} />
           </Route>
         </Routes>
       </BrowserRouter>
