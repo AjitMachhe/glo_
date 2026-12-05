@@ -3,11 +3,10 @@ import { Phone, PhoneOff, Mic, MicOff, Volume2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 interface OrderVoiceCallProps {
-  
   orderId: string;
   orderStatus: string;
   role: 'customer' | 'restaurant';
-  peerLabel: string; // e.g., "Hotel Royal Park" for customer, or "Customer #104" for restaurant
+  peerLabel: string;
 }
 
 const CLOSED_ORDER_STATUSES = [
@@ -21,10 +20,11 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 };
 
-type CallState = 'idle' | 'calling' | 'incoming' | 'connected' | 'ended';
+type CallState = 'idle' | 'calling' | 'incoming' | 'connected';
 
 export function OrderVoiceCall({
   orderId,
@@ -32,11 +32,12 @@ export function OrderVoiceCall({
   role,
   peerLabel,
 }: OrderVoiceCallProps) {
- const isOrderActive = !CLOSED_ORDER_STATUSES.includes(
+  const isOrderActive = !CLOSED_ORDER_STATUSES.includes(
     (orderStatus || '').toLowerCase().trim()
   );
 
   const [callState, setCallState] = useState<CallState>('idle');
+  const [channelReady, setChannelReady] = useState(false);
   const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -44,15 +45,30 @@ export function OrderVoiceCall({
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const localOfferRef = useRef<RTCSessionDescriptionInit | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const pendingOfferRef = useRef<RTCSessionDescriptionInit | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
+  const callStateRef = useRef<CallState>('idle');
 
-  // Cleanup peer connection & mic tracks
+  useEffect(() => {
+    callStateRef.current = callState;
+  }, [callState]);
+
+  const sendSignal = async (payload: Record<string, unknown>) => {
+    if (!channelRef.current) return;
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'signal',
+      payload: { ...payload, from: role },
+    });
+  };
+
   const cleanupMedia = () => {
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
+      pcRef.current.onconnectionstatechange = null;
       pcRef.current.close();
       pcRef.current = null;
     }
@@ -60,38 +76,47 @@ export function OrderVoiceCall({
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
+    localOfferRef.current = null;
     pendingOfferRef.current = null;
     pendingCandidatesRef.current = [];
     setMuted(false);
     setSeconds(0);
   };
 
-  // Auto-terminate any ongoing call as soon as the order is completed/cancelled
+  // Auto-terminate call immediately when order finishes
   useEffect(() => {
     if (!isOrderActive && callState !== 'idle') {
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'signal',
-        payload: { kind: 'hangup', from: role },
-      });
+      sendSignal({ kind: 'hangup' });
       cleanupMedia();
       setCallState('idle');
     }
-  }, [isOrderActive, callState, role]);
+  }, [isOrderActive, callState]);
 
-  // Call timer when connected
+  // Connected call duration timer
   useEffect(() => {
     if (callState !== 'connected') return;
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(timer);
   }, [callState]);
 
-  // Subscribe to Supabase Realtime signaling channel for this order
+  // Re-broadcast offer every 2.5s while ringing so receiver never misses a packet
+  useEffect(() => {
+    if (callState !== 'calling' || !localOfferRef.current) return;
+    const interval = setInterval(() => {
+      if (localOfferRef.current) {
+        sendSignal({ kind: 'offer', sdp: localOfferRef.current });
+      }
+    }, 2500);
+    return () => clearInterval(interval);
+  }, [callState]);
+
+  // Subscribe to Supabase Realtime signaling channel
   useEffect(() => {
     if (!orderId || !isOrderActive) return;
 
+    setChannelReady(false);
     const channel = supabase.channel(`order-voice:${orderId}`, {
-      config: { broadcast: { self: false } },
+      config: { broadcast: { self: false, ack: true } },
     });
 
     channel
@@ -99,11 +124,17 @@ export function OrderVoiceCall({
         if (!payload || payload.from === role) return;
 
         if (payload.kind === 'offer') {
+          if (callStateRef.current === 'connected') return;
           pendingOfferRef.current = payload.sdp;
           setErrorMsg(null);
-          setCallState('incoming');
+          if (callStateRef.current !== 'incoming') {
+            setCallState('incoming');
+          }
         } else if (payload.kind === 'answer' && pcRef.current) {
-          await pcRef.current.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          if (pcRef.current.signalingState !== 'have-local-offer') return;
+          await pcRef.current.setRemoteDescription(
+            new RTCSessionDescription(payload.sdp)
+          );
           for (const c of pendingCandidatesRef.current) {
             await pcRef.current.addIceCandidate(new RTCIceCandidate(c));
           }
@@ -111,7 +142,9 @@ export function OrderVoiceCall({
           setCallState('connected');
         } else if (payload.kind === 'ice' && payload.candidate) {
           if (pcRef.current && pcRef.current.remoteDescription) {
-            await pcRef.current.addIceCandidate(new RTCIceCandidate(payload.candidate));
+            await pcRef.current.addIceCandidate(
+              new RTCIceCandidate(payload.candidate)
+            );
           } else {
             pendingCandidatesRef.current.push(payload.candidate);
           }
@@ -120,19 +153,29 @@ export function OrderVoiceCall({
           setCallState('idle');
         }
       })
-      .subscribe();
+      .subscribe((status) => {
+        setChannelReady(status === 'SUBSCRIBED');
+      });
 
     channelRef.current = channel;
 
     return () => {
       cleanupMedia();
+      setChannelReady(false);
       supabase.removeChannel(channel);
       channelRef.current = null;
     };
   }, [orderId, isOrderActive, role]);
 
   const createPeerConnection = async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('HTTPS_REQUIRED');
+    }
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: false,
+    });
     localStreamRef.current = stream;
 
     const pc = new RTCPeerConnection(ICE_SERVERS);
@@ -149,19 +192,23 @@ export function OrderVoiceCall({
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
-        channelRef.current?.send({
-          type: 'broadcast',
-          event: 'signal',
-          payload: { kind: 'ice', from: role, candidate: event.candidate.toJSON() },
+        sendSignal({
+          kind: 'ice',
+          candidate: event.candidate.toJSON(),
         });
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (['failed', 'closed'].includes(pc.connectionState)) {
+        cleanupMedia();
+        setCallState('idle');
       }
     };
 
     return pc;
   };
 
-  // Caller initiates call
-  // Caller initiates call
   const startCall = async () => {
     setErrorMsg(null);
 
@@ -170,35 +217,45 @@ export function OrderVoiceCall({
       return;
     }
 
+    if (!channelReady) {
+      setErrorMsg('Connecting call line... please tap again in 1 second.');
+      return;
+    }
+
     try {
       const pc = await createPeerConnection();
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
+      localOfferRef.current = offer;
       setCallState('calling');
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'signal',
-        payload: { kind: 'offer', from: role, sdp: offer },
-      });
+      await sendSignal({ kind: 'offer', sdp: offer });
     } catch (err: any) {
       cleanupMedia();
       setCallState('idle');
-      setErrorMsg(
-        err?.name === 'NotAllowedError'
-          ? 'Microphone permission is required for in-app calls.'
-          : 'Unable to start call. Check your mic and connection.'
-      );
+      if (err?.message === 'HTTPS_REQUIRED') {
+        setErrorMsg('In-app calling requires a secure HTTPS link.');
+      } else if (
+        err?.name === 'NotAllowedError' ||
+        err?.name === 'PermissionDeniedError'
+      ) {
+        setErrorMsg('Please allow microphone access in your browser to call.');
+      } else if (err?.name === 'NotFoundError') {
+        setErrorMsg('No microphone detected on this device.');
+      } else {
+        setErrorMsg(`Call failed: ${err?.message || 'Check microphone settings.'}`);
+      }
     }
   };
 
-  // Callee accepts incoming ring
   const acceptCall = async () => {
     if (!pendingOfferRef.current) return;
     setErrorMsg(null);
     try {
       const pc = await createPeerConnection();
-      await pc.setRemoteDescription(new RTCSessionDescription(pendingOfferRef.current));
+      await pc.setRemoteDescription(
+        new RTCSessionDescription(pendingOfferRef.current)
+      );
 
       for (const c of pendingCandidatesRef.current) {
         await pc.addIceCandidate(new RTCIceCandidate(c));
@@ -208,25 +265,21 @@ export function OrderVoiceCall({
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
 
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'signal',
-        payload: { kind: 'answer', from: role, sdp: answer },
-      });
+      await sendSignal({ kind: 'answer', sdp: answer });
       setCallState('connected');
-    } catch {
+    } catch (err: any) {
       cleanupMedia();
       setCallState('idle');
-      setErrorMsg('Could not access microphone to answer call.');
+      setErrorMsg(
+        err?.name === 'NotAllowedError'
+          ? 'Please allow microphone access to answer the call.'
+          : 'Could not connect audio. Check your microphone.'
+      );
     }
   };
 
-  const endOrRejectCall = () => {
-    channelRef.current?.send({
-      type: 'broadcast',
-      event: 'signal',
-      payload: { kind: callState === 'incoming' ? 'reject' : 'hangup', from: role },
-    });
+  const endOrRejectCall = async () => {
+    await sendSignal({ kind: callState === 'incoming' ? 'reject' : 'hangup' });
     cleanupMedia();
     setCallState('idle');
   };
@@ -247,7 +300,6 @@ export function OrderVoiceCall({
     return `${m}:${s}`;
   };
 
-  // Hide or lock calling once the order is finished
   if (!isOrderActive) {
     return (
       <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold">
@@ -277,7 +329,9 @@ export function OrderVoiceCall({
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
             <div>
               <p className="text-xs font-extrabold">Calling {peerLabel}...</p>
-              <p className="text-[11px] text-slate-400">Private in-app audio · No number shared</p>
+              <p className="text-[11px] text-slate-400">
+                Private in-app audio · No number shared
+              </p>
             </div>
           </div>
           <button
@@ -337,7 +391,9 @@ export function OrderVoiceCall({
               type="button"
               onClick={toggleMute}
               className={`p-2.5 rounded-full ${
-                muted ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-white hover:bg-slate-700'
+                muted
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-white hover:bg-slate-700'
               }`}
               title={muted ? 'Unmute' : 'Mute'}
             >
@@ -355,7 +411,9 @@ export function OrderVoiceCall({
         </div>
       )}
 
-      {errorMsg && <p className="text-[11px] font-semibold text-rose-600">{errorMsg}</p>}
+      {errorMsg && (
+        <p className="text-[11px] font-semibold text-rose-600">{errorMsg}</p>
+      )}
     </div>
   );
 }
