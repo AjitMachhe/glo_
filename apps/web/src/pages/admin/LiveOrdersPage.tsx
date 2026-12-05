@@ -7,13 +7,12 @@ import {
   X,
   Clock,
   Printer,
-  MessageCircle,
   MapPin,
-  Phone,
   ChefHat,
   PackageCheck,
   Truck,
   CheckCircle2,
+  ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '../../contexts/TenantContext';
@@ -22,11 +21,10 @@ import {
   OrderStatus,
   formatCurrency,
   DeliveryRider,
-  CallParticipantRole,
   isOrderCallAllowed,
 } from '@menuorbit/shared';
 import { OrderPrintModal } from '../../components/admin/OrderPrintModal';
-import { InAppOrderCallModal } from '../../components/shared/InAppOrderCallModal';
+import { OrderVoiceCall } from '../../components/shared/OrderVoiceCall';
 
 type TabFilter = 'active' | 'new' | 'preparing' | 'ready' | 'history';
 
@@ -58,16 +56,6 @@ export function LiveOrdersPage() {
 
   // Riders
   const [riders, setRiders] = useState<DeliveryRider[]>([]);
-
-  // Active In-App Voice Call State
-  const [activeCall, setActiveCall] = useState<{
-    orderId: string;
-    orderNumber: string;
-    orderStatus: string;
-    targetRole: CallParticipantRole;
-    targetName: string;
-  } | null>(null);
-
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const playChime = () => {
@@ -185,12 +173,6 @@ export function LiveOrdersPage() {
       .from('orders')
       .update({ status, ...extra })
       .eq('id', orderId);
-    if (
-      ['completed', 'rejected', 'cancelled'].includes(status) &&
-      activeCall?.orderId === orderId
-    ) {
-      setActiveCall(null);
-    }
     fetchOrders();
   };
 
@@ -221,16 +203,6 @@ export function LiveOrdersPage() {
       .update({ status: 'paid' })
       .eq('id', paymentId);
     fetchOrders();
-  };
-
-  const getCustomerWhatsAppUrl = (order: Order) => {
-    const digits = order.customer_phone.replace(/\D/g, '');
-    const phone = digits.length === 10 ? `91${digits}` : digits;
-    const statusText = order.status.replace(/_/g, ' ').toUpperCase();
-    const msg = encodeURIComponent(
-      `Hello ${order.customer_name}, your order *${order.order_number}* from *${restaurant.name}* is now *${statusText}*.\nTrack live: ${window.location.origin}/track/${order.tracking_token}`
-    );
-    return `https://wa.me/${phone}?text=${msg}`;
   };
 
   const filteredOrders = orders.filter((o) => {
@@ -376,6 +348,7 @@ export function LiveOrdersPage() {
           {filteredOrders.map((order) => {
             const isNew = order.status === 'new';
             const payment = order.payments?.[0];
+            const callActive = isOrderCallAllowed(order.status);
 
             return (
               <div
@@ -435,19 +408,16 @@ export function LiveOrdersPage() {
                     </span>
                   </div>
 
-                  {/* Customer & Address Info */}
+                  {/* Customer & Address Info (Phone number hidden for privacy) */}
                   <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-800">
                         {order.customer_name}
                       </span>
-                      <a
-                        href={`tel:${order.customer_phone}`}
-                        className="inline-flex items-center gap-1 text-slate-600 hover:text-orange-600 font-medium"
-                      >
-                        <Phone className="h-3 w-3" />
-                        {order.customer_phone}
-                      </a>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                        Number Private
+                      </span>
                     </div>
                     {order.order_type === 'delivery' &&
                       order.delivery_address?.address_line && (
@@ -546,78 +516,44 @@ export function LiveOrdersPage() {
                   </div>
 
                   {/* Assign Delivery Rider (for Delivery orders) */}
-                  {order.order_type === 'delivery' &&
-                    isOrderCallAllowed(order.status) && (
-                      <div className="pt-2">
-                        <select
-                          value={order.rider_id || ''}
-                          onChange={async (e) => {
-                            const riderId = e.target.value || null;
-                            await supabase
-                              .from('orders')
-                              .update({ rider_id: riderId })
-                              .eq('id', order.id);
-                            fetchOrders();
-                          }}
-                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium bg-slate-50 text-slate-800"
-                        >
-                          <option value="">-- Assign Delivery Rider --</option>
-                          {riders.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.full_name} ({r.phone})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                  {/* Ephemeral In-App Call Buttons (auto-hide when completed/rejected) */}
-                  {isOrderCallAllowed(order.status) && (
-                    <div className="flex flex-wrap gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setActiveCall({
-                            orderId: order.id,
-                            orderNumber: order.order_number,
-                            orderStatus: order.status,
-                            targetRole: 'customer',
-                            targetName: order.customer_name,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-orange-50 text-orange-700 border border-orange-200 text-xs font-bold hover:bg-orange-100"
+                  {order.order_type === 'delivery' && callActive && (
+                    <div className="pt-2">
+                      <select
+                        value={order.rider_id || ''}
+                        onChange={async (e) => {
+                          const riderId = e.target.value || null;
+                          await supabase
+                            .from('orders')
+                            .update({ rider_id: riderId })
+                            .eq('id', order.id);
+                          fetchOrders();
+                        }}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium bg-slate-50 text-slate-800"
                       >
-                        <Phone className="h-3.5 w-3.5" /> Call Customer
-                      </button>
-
-                      {order.rider_id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const assigned = riders.find(
-                              (r) => r.id === order.rider_id
-                            );
-                            setActiveCall({
-                              orderId: order.id,
-                              orderNumber: order.order_number,
-                              orderStatus: order.status,
-                              targetRole: 'rider',
-                              targetName:
-                                assigned?.full_name || 'Delivery Partner',
-                            });
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100"
-                        >
-                          <Phone className="h-3.5 w-3.5" /> Call Rider
-                        </button>
-                      )}
+                        <option value="">-- Assign Delivery Rider --</option>
+                        {riders.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.full_name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   )}
+
+                  {/* Messenger-style Live In-App Voice Call (auto-listens while active, locks when completed) */}
+                  <div className="pt-2">
+                    <OrderVoiceCall
+                      orderId={order.id}
+                      orderStatus={order.status}
+                      role="restaurant"
+                      peerLabel={`${order.customer_name} (#${order.order_number})`}
+                    />
+                  </div>
                 </div>
 
                 {/* Action Footer */}
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                  {/* Utility Buttons (KOT, Bill, WhatsApp) */}
+                  {/* Utility Buttons (KOT & Bill) */}
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -641,15 +577,6 @@ export function LiveOrdersPage() {
                       <Printer className="h-3.5 w-3.5" />
                       Bill
                     </button>
-                    <a
-                      href={getCustomerWhatsAppUrl(order)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="p-1.5 border border-emerald-200 bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-100"
-                      title="Send WhatsApp Status Update"
-                    >
-                      <MessageCircle className="h-4 w-4" />
-                    </a>
                   </div>
 
                   {/* Primary Workflow Buttons */}
@@ -849,19 +776,6 @@ export function LiveOrdersPage() {
           settings={settings}
           initialMode={printingState.mode}
           onClose={() => setPrintingState(null)}
-        />
-      )}
-
-      {/* Ephemeral In-App Voice Call Modal */}
-      {activeCall && (
-        <InAppOrderCallModal
-          orderId={activeCall.orderId}
-          orderNumber={activeCall.orderNumber}
-          orderStatus={activeCall.orderStatus}
-          myRole="restaurant"
-          targetRole={activeCall.targetRole}
-          targetName={activeCall.targetName}
-          onClose={() => setActiveCall(null)}
         />
       )}
     </div>
