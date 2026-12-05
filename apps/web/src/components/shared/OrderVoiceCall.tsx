@@ -3,6 +3,7 @@ import { Phone, PhoneOff, Mic, MicOff, Volume2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 interface OrderVoiceCallProps {
+  
   orderId: string;
   orderStatus: string;
   role: 'customer' | 'restaurant';
@@ -160,17 +161,16 @@ export function OrderVoiceCall({
   };
 
   // Caller initiates call
+  // Caller initiates call
   const startCall = async () => {
     setErrorMsg(null);
-    try {
-      const { data: allowed } = await supabase.rpc('can_call_for_order', {
-        p_order_id: orderId,
-      });
-      if (!allowed) {
-        setErrorMsg('Order is already completed. In-app calling is closed.');
-        return;
-      }
 
+    if (!isOrderActive) {
+      setErrorMsg('Order is already completed. In-app calling is closed.');
+      return;
+    }
+
+    try {
       const pc = await createPeerConnection();
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
