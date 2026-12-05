@@ -11,8 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { useTenant } from '../../contexts/TenantContext';
-import { formatCurrency } from '@menuorbit/shared';
+import { useTenant } from '@/contexts/TenantContext';
 
 interface CustomerOrderSummary {
   id: string;
@@ -21,7 +20,6 @@ interface CustomerOrderSummary {
   status: string;
   total_amount: number;
   created_at: string;
-  delivery_address?: { address_line?: string; landmark?: string } | null;
   items_summary: string;
 }
 
@@ -40,31 +38,65 @@ interface CustomerProfile {
 
 function maskPhone(phone?: string | null): string {
   if (!phone) return 'Private';
-  const digits = phone.replace(/\D/g, '');
+  const digits = String(phone).replace(/\D/g, '');
   if (digits.length < 4) return 'Private';
   return `••••••${digits.slice(-4)}`;
+}
+
+function formatINR(amount: number): string {
+  return `₹${Number(amount || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function extractAddressText(rawAddress: unknown): string | null {
+  if (!rawAddress) return null;
+  if (typeof rawAddress === 'string') {
+    const trimmed = rawAddress.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return extractAddressText(parsed);
+    } catch {
+      return trimmed;
+    }
+  }
+  if (typeof rawAddress === 'object') {
+    const obj = rawAddress as Record<string, any>;
+    const line = obj.address_line || obj.address || obj.street || '';
+    const landmark = obj.landmark ? ` (${obj.landmark})` : '';
+    const combined = `${line}${landmark}`.trim();
+    return combined || null;
+  }
+  return null;
 }
 
 export function CustomersPage() {
   const { restaurant } = useTenant();
   const [rawOrders, setRawOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
 
   useEffect(() => {
     if (!restaurant?.id) return;
     setLoading(true);
+    setFetchError(null);
+
     supabase
       .from('orders')
-      .select(
-        `id, order_number, order_type, status, customer_name, customer_phone, customer_user_id, delivery_address, total_amount, created_at,
-         order_items(quantity, item_name_snapshot)`
-      )
+      .select(`*, order_items(quantity, item_name_snapshot)`)
       .eq('restaurant_id', restaurant.id)
       .order('created_at', { ascending: false })
-      .then(({ data }) => {
-        if (data) setRawOrders(data);
+      .then(({ data, error }) => {
+        if (error) {
+          console.error('Customers fetch error:', error);
+          setFetchError(error.message);
+        } else if (data) {
+          setRawOrders(data);
+        }
         setLoading(false);
       });
   }, [restaurant?.id]);
@@ -73,29 +105,33 @@ export function CustomersPage() {
     const map = new Map<string, CustomerProfile>();
 
     for (const o of rawOrders) {
-      const phoneDigits = (o.customer_phone || '').replace(/\D/g, '').slice(-10);
+      const phoneDigits = String(o.customer_phone || '')
+        .replace(/\D/g, '')
+        .slice(-10);
       const key =
         o.customer_user_id ||
-        (phoneDigits ? `phone:${phoneDigits}` : `name:${(o.customer_name || 'Guest').toLowerCase().trim()}`);
+        (phoneDigits
+          ? `phone:${phoneDigits}`
+          : `name:${String(o.customer_name || 'Guest').toLowerCase().trim()}`);
 
-      const itemsSummary = (o.order_items || [])
-        .map((i: any) => `${i.quantity}× ${i.item_name_snapshot}`)
-        .join(', ');
+      const itemsSummary = Array.isArray(o.order_items)
+        ? o.order_items
+            .map((i: any) => `${i.quantity}× ${i.item_name_snapshot}`)
+            .join(', ')
+        : '';
 
       const orderSummary: CustomerOrderSummary = {
         id: o.id,
-        order_number: o.order_number,
-        order_type: o.order_type,
-        status: o.status,
+        order_number: o.order_number || '—',
+        order_type: o.order_type || 'order',
+        status: o.status || 'new',
         total_amount: Number(o.total_amount || 0),
         created_at: o.created_at,
-        delivery_address: o.delivery_address,
         items_summary: itemsSummary,
       };
 
-      const addr = o.delivery_address?.address_line
-        ? `${o.delivery_address.address_line}${o.delivery_address.landmark ? ` (${o.delivery_address.landmark})` : ''}`
-        : null;
+      const addr = extractAddressText(o.delivery_address);
+      const isValidSpend = !['cancelled', 'rejected'].includes(o.status);
 
       const existing = map.get(key);
       if (!existing) {
@@ -105,7 +141,7 @@ export function CustomersPage() {
           maskedPhone: maskPhone(o.customer_phone),
           totalOrders: 1,
           completedOrders: o.status === 'completed' ? 1 : 0,
-          totalSpent: o.status !== 'cancelled' && o.status !== 'rejected' ? Number(o.total_amount || 0) : 0,
+          totalSpent: isValidSpend ? Number(o.total_amount || 0) : 0,
           lastOrderAt: o.created_at,
           firstOrderAt: o.created_at,
           addresses: addr ? [addr] : [],
@@ -114,7 +150,7 @@ export function CustomersPage() {
       } else {
         existing.totalOrders += 1;
         if (o.status === 'completed') existing.completedOrders += 1;
-        if (o.status !== 'cancelled' && o.status !== 'rejected') {
+        if (isValidSpend) {
           existing.totalSpent += Number(o.total_amount || 0);
         }
         if (new Date(o.created_at) > new Date(existing.lastOrderAt)) {
@@ -160,6 +196,12 @@ export function CustomersPage() {
         </p>
       </div>
 
+      {fetchError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+          Failed to load customer records: {fetchError}
+        </div>
+      )}
+
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 flex items-center gap-4">
@@ -188,7 +230,7 @@ export function CustomersPage() {
           </div>
           <div>
             <p className="text-xs font-semibold text-slate-500">Lifetime Customer Spend</p>
-            <p className="text-2xl font-extrabold text-slate-900">{formatCurrency(totalRevenue)}</p>
+            <p className="text-2xl font-extrabold text-slate-900">{formatINR(totalRevenue)}</p>
           </div>
         </div>
       </div>
@@ -250,7 +292,7 @@ export function CustomersPage() {
                       </span>
                     </td>
                     <td className="py-3.5 px-4 font-extrabold text-slate-900">
-                      {formatCurrency(cust.totalSpent)}
+                      {formatINR(cust.totalSpent)}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-500">
                       {new Date(cust.lastOrderAt).toLocaleDateString('en-IN', {
@@ -335,7 +377,7 @@ export function CustomersPage() {
                 <div className="p-3 rounded-xl bg-slate-50">
                   <p className="text-[11px] font-semibold text-slate-500">Total Spent</p>
                   <p className="text-base font-extrabold text-slate-900 mt-0.5">
-                    {formatCurrency(selectedCustomer.totalSpent)}
+                    {formatINR(selectedCustomer.totalSpent)}
                   </p>
                 </div>
               </div>
@@ -373,7 +415,7 @@ export function CustomersPage() {
                           {ord.order_number}
                         </span>
                         <span className="font-extrabold text-slate-900">
-                          {formatCurrency(ord.total_amount)}
+                          {formatINR(ord.total_amount)}
                         </span>
                       </div>
                       <p className="text-slate-600">{ord.items_summary}</p>
