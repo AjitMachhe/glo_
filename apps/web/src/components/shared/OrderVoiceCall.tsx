@@ -9,12 +9,11 @@ interface OrderVoiceCallProps {
   peerLabel: string; // e.g., "Hotel Royal Park" for customer, or "Customer #104" for restaurant
 }
 
-const ACTIVE_ORDER_STATUSES = [
-  'pending',
-  'confirmed',
-  'preparing',
-  'ready',
-  'out_for_delivery',
+const CLOSED_ORDER_STATUSES = [
+  'delivered',
+  'completed',
+  'rejected',
+  'cancelled',
 ];
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -32,7 +31,9 @@ export function OrderVoiceCall({
   role,
   peerLabel,
 }: OrderVoiceCallProps) {
-  const isOrderActive = ACTIVE_ORDER_STATUSES.includes(orderStatus);
+ const isOrderActive = !CLOSED_ORDER_STATUSES.includes(
+    (orderStatus || '').toLowerCase().trim()
+  );
 
   const [callState, setCallState] = useState<CallState>('idle');
   const [muted, setMuted] = useState(false);
