@@ -36,25 +36,23 @@ export function OrderTrackingPage() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   const fetchOrder = async () => {
-    if (!token) return;
-    const { data } = await supabase
-      .from('orders')
-      .select(
-        `*,
-         restaurants(id, name, slug, logo_url),
-         tables(table_number),
-         delivery_riders(id, full_name, vehicle_number),
-         order_items(*, order_item_addons(*)),
-         payments(*)`
-      )
-      .eq('tracking_token', token)
-      .maybeSingle();
+  if (!token) return;
+  const { data, error } = await supabase.rpc('get_order_by_tracking_token', {
+    p_tracking_token: token,
+  });
 
-    if (data) {
-      setOrder(data);
-    }
-    setLoading(false);
-  };
+  if (!error && data) {
+    setOrder(data);
+  }
+  setLoading(false);
+};
+
+useEffect(() => {
+  fetchOrder();
+  const interval = setInterval(fetchOrder, 8000);
+  return () => clearInterval(interval);
+}, [token]);
+
 
   useEffect(() => {
     fetchOrder();
