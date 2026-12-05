@@ -7,6 +7,7 @@ import {
   Store,
   Settings,
   Users,
+  UserCog,
   BarChart3,
   LogOut,
   PauseCircle,
@@ -24,10 +25,11 @@ const navItems = [
   { to: '/admin', label: 'Live Orders', icon: BellRing, end: true },
   { to: '/admin/menu', label: 'Menu Builder', icon: Utensils },
   { to: '/admin/tables-qr', label: 'Tables & QR Codes', icon: QrCode },
+  { to: '/admin/customers', label: 'Customers', icon: Users },
   { to: '/admin/reports', label: 'Sales & Reports', icon: BarChart3 },
   { to: '/admin/profile', label: 'Restaurant Profile', icon: Store },
   { to: '/admin/settings', label: 'Operations & Tax', icon: Settings },
-  { to: '/admin/staff', label: 'Staff & Roles', icon: Users },
+  { to: '/admin/staff', label: 'Staff & Roles', icon: UserCog },
 ];
 
 export function AdminLayout() {
