@@ -306,13 +306,24 @@ export function RestaurantStorefrontPage() {
     );
   };
 
-  const deliveryCheck =
+  // Automatically request the customer's location when the delivery cart opens.
+  useEffect(() => {
+    if (cartOpen && orderType === 'delivery' && !customerCoords && !pinningLocation) {
+      handlePinCustomerLocation();
+    }
+  }, [cartOpen, orderType]);
+
+  const maxDeliveryRadiusKm = Number(settings?.max_delivery_radius_km) || 8;
+  const hasRestaurantCoords =
+    restaurant?.latitude != null && restaurant?.longitude != null;
+
+  const baseDeliveryCheck =
     orderType === 'delivery'
       ? checkDeliveryEligibility(
           {
             restaurantLat: restaurant?.latitude,
             restaurantLng: restaurant?.longitude,
-            maxRadiusKm: settings?.max_delivery_radius_km,
+            maxRadiusKm: maxDeliveryRadiusKm,
             serviceablePincodes: settings?.serviceable_pincodes,
             excludedAreas: settings?.excluded_areas,
           },
@@ -324,6 +335,14 @@ export function RestaurantStorefrontPage() {
           }
         )
       : { allowed: true };
+
+  const deliveryCheck =
+    orderType === 'delivery' && hasRestaurantCoords && !customerCoords
+      ? {
+          allowed: false,
+          reason: `Please tap "Pin My GPS" to verify you are within ${maxDeliveryRadiusKm} km of ${restaurant?.name || 'the restaurant'}.`,
+        }
+      : baseDeliveryCheck;
 
   const totals = calculateCartTotals(
     cart,
@@ -381,6 +400,13 @@ export function RestaurantStorefrontPage() {
     if (orderType === 'delivery' && !deliveryCheck.allowed) {
       setCheckoutError(
         deliveryCheck.reason || 'Sorry, delivery is not available at this address.'
+      );
+      return;
+    }
+
+    if (orderType === 'delivery' && hasRestaurantCoords && !customerCoords) {
+      setCheckoutError(
+        `Please pin your GPS location first to confirm you are within ${maxDeliveryRadiusKm} km.`
       );
       return;
     }

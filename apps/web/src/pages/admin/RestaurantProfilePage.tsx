@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Upload, Save, MapPin, Leaf, Globe } from 'lucide-react';
+import { Upload, Save, MapPin, Leaf, Globe, Navigation } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTenant } from '@/contexts/TenantContext';
 import { slugify } from '@menuorbit/shared';
 
 export function RestaurantProfilePage() {
-  const { restaurant, refreshTenant } = useTenant();
+  const { restaurant, settings, refreshTenant } = useTenant();
 
   const [form, setForm] = useState({
     name: restaurant?.name || '',
@@ -31,6 +31,9 @@ export function RestaurantProfilePage() {
   const [longitude, setLongitude] = useState<string>(
     restaurant?.longitude != null ? String(restaurant.longitude) : ''
   );
+  const [maxRadiusKm, setMaxRadiusKm] = useState<string>(
+    settings?.max_delivery_radius_km != null ? String(settings.max_delivery_radius_km) : '8'
+  );
   const [locatingGps, setLocatingGps] = useState(false);
 
   const [uploading, setUploading] = useState<'logo' | 'cover' | null>(null);
@@ -51,6 +54,10 @@ export function RestaurantProfilePage() {
         setLatitude(pos.coords.latitude.toFixed(6));
         setLongitude(pos.coords.longitude.toFixed(6));
         setLocatingGps(false);
+        setMessage({
+          type: 'ok',
+          text: 'GPS coordinates captured! Click "Save Profile" at the bottom to apply.',
+        });
       },
       (err) => {
         setLocatingGps(false);
@@ -108,6 +115,8 @@ export function RestaurantProfilePage() {
       .map((c: string) => c.trim())
       .filter(Boolean);
 
+    const radiusNum = parseFloat(maxRadiusKm) || 8;
+
     const { error } = await supabase
       .from('restaurants')
       .update({
@@ -129,12 +138,28 @@ export function RestaurantProfilePage() {
       })
       .eq('id', restaurant.id);
 
+    const { error: settingsError } = await supabase
+      .from('restaurant_settings')
+      .upsert(
+        {
+          restaurant_id: restaurant.id,
+          max_delivery_radius_km: radiusNum,
+        },
+        { onConflict: 'restaurant_id' }
+      );
+
     setSaving(false);
-    if (error) {
-      setMessage({ type: 'err', text: error.message });
+    if (error || settingsError) {
+      setMessage({
+        type: 'err',
+        text: error?.message || settingsError?.message || 'Failed to save profile.',
+      });
     } else {
       await refreshTenant();
-      setMessage({ type: 'ok', text: 'Restaurant profile saved successfully.' });
+      setMessage({
+        type: 'ok',
+        text: `Restaurant profile & ${radiusNum} km delivery radius saved successfully.`,
+      });
     }
   };
 
@@ -375,26 +400,32 @@ export function RestaurantProfilePage() {
           </label>
         </div>
 
-        {/* GPS Coordinates Capture */}
+        {/* GPS Coordinates & Delivery Radius */}
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <MapPin className="h-4 w-4 text-orange-600" />
-              <p className="text-xs font-bold text-slate-800">
-                Store GPS Coordinates (for Distance Sorting)
+            <div>
+              <div className="flex items-center gap-1.5">
+                <MapPin className="h-4 w-4 text-orange-600" />
+                <p className="text-xs font-bold text-slate-800">
+                  Store GPS Coordinates & Delivery Radius
+                </p>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Customers beyond the max radius will be blocked from placing delivery orders.
               </p>
             </div>
             <button
               type="button"
               onClick={handleDetectGps}
               disabled={locatingGps}
-              className="px-3 py-1.5 rounded-lg bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 disabled:opacity-50"
             >
+              <Navigation className="h-3.5 w-3.5" />
               {locatingGps ? 'Detecting GPS...' : 'Use Current GPS Location'}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Latitude</label>
               <input
@@ -412,6 +443,20 @@ export function RestaurantProfilePage() {
                 placeholder="74.243300"
                 value={longitude}
                 onChange={(e) => setLongitude(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Max Delivery Radius (km)
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="50"
+                step="0.5"
+                value={maxRadiusKm}
+                onChange={(e) => setMaxRadiusKm(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
               />
             </div>
