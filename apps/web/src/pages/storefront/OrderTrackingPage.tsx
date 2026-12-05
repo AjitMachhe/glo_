@@ -36,51 +36,22 @@ export function OrderTrackingPage() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   const fetchOrder = async () => {
-  if (!token) return;
-  const { data, error } = await supabase.rpc('get_order_by_tracking_token', {
-    p_tracking_token: token,
-  });
+    if (!token) return;
+    const { data, error } = await supabase.rpc('get_order_by_tracking_token', {
+      p_tracking_token: token,
+    });
 
-  if (!error && data) {
-    setOrder(data);
-  }
-  setLoading(false);
-};
-
-useEffect(() => {
-  fetchOrder();
-  const interval = setInterval(fetchOrder, 8000);
-  return () => clearInterval(interval);
-}, [token]);
-
+    if (!error && data) {
+      setOrder(data);
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
     fetchOrder();
+    const interval = setInterval(fetchOrder, 8000);
+    return () => clearInterval(interval);
   }, [token]);
-
-  // Realtime subscription to live status updates
-  useEffect(() => {
-    if (!order?.id) return;
-    const channel = supabase
-      .channel(`track-order-${order.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'orders',
-          filter: `id=eq.${order.id}`,
-        },
-        () => {
-          fetchOrder();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [order?.id]);
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
